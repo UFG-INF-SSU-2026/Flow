@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "flow/wokwi-sinais",
+  "title": "Wokwi -> servidor: sinais vitais (POST /dados)",
+  "description": "So a estrutura. A faixa plausivel da temperatura corporal e regra da analise.",
+  "x-versao": 3,
+  "type": "object",
+  "required": [
+    "eventType",
+    "deviceId",
+    "entityId",
+    "eventTimeMs",
+    "sequence",
+    "temperaturaCorporalC"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer"
+    },
+    "eventType": {
+      "const": "sinais.leitura"
+    },
+    "deviceId": {
+      "type": "string"
+    },
+    "entityId": {
+      "type": "string"
+    },
+    "eventTimeMs": {
+      "type": "number"
+    },
+    "sequence": {
+      "type": "integer"
+    },
+    "temperaturaCorporalC": {
+      "type": "number"
+    }
+  }
+}

@@ -61,6 +61,7 @@ from comum import const as const_comum
 from comum import tls
 from comum.contrato_analise import Leitura, Resposta, instante_para_json
 from flow_db import repositorios
+from flow_db.repo import grade_de_buckets, inicio_do_bucket
 from borda.authz import exige, exigir_dispositivo, exigir_escopo, ForaDeEscopo, negar
 from borda.crypto_utils import decrypt_payload, encrypt_payload, DecryptionError
 from borda.sse_hub import HUB
@@ -650,17 +651,20 @@ def _confirmacao_para_cuidador(c: dict) -> dict:
                if isinstance(dados.get(campo), str)}}
 
 
-def _leitura_do_cuidador(user_id: int, ler):
-    """Comum as duas rotas: escopo (so os user_ids do token), banco (503 curto se fora) e resposta cifrada, com `geradoEm`
-    para o app mostrar a idade do dado. A localizacao nunca entra: as consultas nao trazem o payload das leituras."""
+def _leitura_do_cuidador(user_id: int, ler, inicio_da_consulta=None):
+    """Comum as rotas do cuidador: escopo (so os user_ids do token), banco (503 curto se fora) e resposta cifrada, com
+    `geradoEm` para o app mostrar a idade do dado. `ler(repo, desde)` monta o corpo; `desde` e o inicio da consulta, por padrao
+    RETENCAO_HISTORICO_DIAS dias atras, ou o que `inicio_da_consulta(agora)` devolver. A localizacao nunca entra: as consultas
+    nao trazem o payload das leituras."""
     if user_id not in g.principal.user_ids:
         return negar(403, "fora_de_escopo", g.principal.conta_id)
     agora = tempo.agora_utc()
+    desde = agora - timedelta(days=const_borda.RETENCAO_HISTORICO_DIAS) if inicio_da_consulta is None else inicio_da_consulta(agora)
     try:
         repo = repositorios.repo()
         if repo is None:
             raise RuntimeError("sem banco")
-        corpo = ler(repo, agora - timedelta(days=const_borda.RETENCAO_HISTORICO_DIAS))
+        corpo = ler(repo, desde)
     except Exception as e:  # noqa: BLE001  (o banco nunca derruba a borda)
         print(f"  [cuidador] banco indisponivel: {type(e).__name__}")
         return jsonify({"status": "erro", "mensagem": "banco indisponivel"}), 503
@@ -692,6 +696,61 @@ def historico_para_cuidador(user_id):
                 "confirmacoes": [_confirmacao_para_cuidador(c) for c in h["confirmacoes"]],
                 "episodios": [_episodio_para_cuidador(e) for e in h["episodios"]]}
     return _leitura_do_cuidador(user_id, ler)
+
+
+def _medida_do_ponto(medidas: list[dict]) -> dict | None:
+    """Une as medidas de um bucket (uma por fonte) numa so: o minimo dos minimos, o maximo dos maximos e a media ponderada
+    pela contagem. Sem medida: None."""
+    if not medidas:
+        return None
+    total = sum(m["contagem"] for m in medidas)
+    return {"min": min(m["min"] for m in medidas), "media": sum(m["media"] * m["contagem"] for m in medidas) / total,
+            "max": max(m["max"] for m in medidas)}
+
+
+def _fonte_da_atividade(serie: list[dict]) -> str | None:
+    """Uma fonte por periodo: o celular se ele mediu atividade no periodo, senao o ESP32, senao nenhuma."""
+    fontes = {l["fonte"] for l in serie if l["atividade"] is not None}
+    return "app" if "app" in fontes else ("wokwi" if "wokwi" in fontes else None)
+
+
+@app.route("/cuidador/<int:user_id>/resumo", methods=["GET"])
+@exige("cuidador:ler")
+def resumo_para_cuidador(user_id):
+    """Serie de atividade, temperatura corporal e luz, mais a contagem de alertas, em buckets do periodo pedido (`periodo`:
+    7d, 15d, 30d ou 90d). Todos os buckets saem, os sem dado com as metricas nulas. Quem agrega e o banco; aqui so se
+    completam as lacunas e se escolhe a fonte da atividade. So numeros agregados: nem leitura bruta nem localizacao."""
+    periodos = const_borda.PERIODOS_RESUMO_CUIDADOR
+    nome = request.args.get("periodo")
+    if nome not in periodos:
+        return jsonify({"status": "erro", "mensagem": f"periodo invalido: use {', '.join(periodos)}"}), 400
+    dias, bucket_s = periodos[nome]["dias"], periodos[nome]["bucket_s"]
+
+    def inicio_da_consulta(agora):      # o periodo acaba no fim do bucket em curso, que e o ultimo ponto
+        return inicio_do_bucket(agora, bucket_s) + timedelta(seconds=bucket_s) - timedelta(days=dias)
+
+    def ler(repo, desde):
+        fim = desde + timedelta(days=dias)
+        serie = repo.serie_agregada(user_id, desde, fim, bucket_s)
+        fonte = _fonte_da_atividade(serie)
+        alertas: dict = {}
+        for a in repo.contar_alertas(user_id, desde, fim, bucket_s):
+            alertas.setdefault(a["instante"], {})[a["tipo"]] = a["contagem"]
+        por_bucket: dict = {}
+        for l in serie:
+            por_bucket.setdefault(l["instante"], []).append(l)
+        pontos = []
+        for instante in grade_de_buckets(desde, fim, bucket_s):
+            do_bucket = por_bucket.get(instante, [])
+            pontos.append({
+                "instante": _iso(instante),
+                "atividade": _medida_do_ponto([l["atividade"] for l in do_bucket if l["fonte"] == fonte and l["atividade"] is not None]),
+                "temperaturaCorporal": _medida_do_ponto([l["temperatura_corporal"] for l in do_bucket if l["temperatura_corporal"] is not None]),
+                "luz": _medida_do_ponto([l["luz"] for l in do_bucket if l["luz"] is not None]),
+                "alertas": alertas.get(instante, {})})
+        return {"periodo": nome, "bucketSegundos": bucket_s, "inicio": _iso(desde), "fim": _iso(fim),
+                "atividadeFonte": fonte, "pontos": pontos}
+    return _leitura_do_cuidador(user_id, ler, inicio_da_consulta)
 
 
 @app.route("/health", methods=["GET"])

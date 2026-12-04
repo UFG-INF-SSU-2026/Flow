@@ -1,5 +1,5 @@
 """
-Constantes da ANALISE: limiares e prazos das regras (queda, imobilidade, luz).
+Constantes da ANALISE: limiares e prazos das regras (queda, imobilidade, luz, sinais vitais).
 
 Este modulo nao importa nada. Quem usa importa o modulo
 (`from analise import const as const_analise`) e le `const_analise.X` na hora do uso. As constantes comuns (versoes
@@ -10,7 +10,7 @@ Ver comum/const.py para as regras de uso.
 # 1. MEMORIA DAS REGRAS
 # ===========================================================================
 
-# Teto de entradas das tabelas em memoria das regras de imobilidade e de luz: estados por (user_id, device_id), um
+# Teto de entradas das tabelas em memoria das regras de imobilidade, de luz e de sinais: estados por (user_id, device_id), um
 # teto para cada tabela. O device_id vem do cliente: ao estourar, os mais antigos saem. Valor bem acima do uso real
 # (poucos usuarios e dispositivos); serve so para o consumo de memoria nao crescer sem limite.
 MAX_ESTADOS_LEGADOS = 1_000
@@ -110,7 +110,23 @@ HORA_FIM_NOITE = 6
 LEITURAS_CONSECUTIVAS_PARA_ALERTA = 3
 
 # ===========================================================================
-# 5. ACAO SOBRE DADO RECENTE
+# 5. SINAIS VITAIS (temperatura corporal)
+# ===========================================================================
+
+# Faixa plausivel da temperatura corporal (graus Celsius). Leitura fora dela e descartada como semantica invalida.
+TEMPERATURA_CORPORAL_MIN_C = 30.0
+TEMPERATURA_CORPORAL_MAX_C = 43.0
+
+# Temperatura corporal (graus Celsius) a partir da qual a leitura esta fora do limiar (>=). Valor inicial, sem validacao
+# clinica: o alerta e so uma consulta ao estado e ao historico do cuidador.
+TEMPERATURA_CORPORAL_LIMIAR_C = 37.8
+
+# Debounce: leituras consecutivas fora do limiar para gerar o alerta, e leituras consecutivas normais para rearmar.
+LEITURAS_SINAIS_PARA_ALERTA = 2
+LEITURAS_SINAIS_PARA_REARMAR = 2
+
+# ===========================================================================
+# 6. ACAO SOBRE DADO RECENTE
 # ===========================================================================
 
 # Idade (s), contada do instante da ingestao, acima da qual uma leitura ou resposta so RECONSTROI o estado das regras

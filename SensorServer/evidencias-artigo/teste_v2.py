@@ -24,7 +24,7 @@ from pathlib import Path
 
 import requests
 
-import v_comum as c
+import SensorServer.evidencias.v_comum as c
 
 FUSO = timezone(timedelta(hours=-3))                 # o mesmo do seu relogio (America/Buenos_Aires); so a HORA importa
 CCT_FRIO = 6500                                      # acima do limiar de 4500 K

@@ -12,7 +12,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 
 import api
-from borda import const as const_borda
+from borda import const as const_borda, server
 from cliente_firmware import ClienteFirmware, abrir, envelope
 
 
@@ -132,3 +132,28 @@ def test_emissao_sem_a_chave_da_ca_e_503_na_borda_e_502_no_bridge_e_o_login_segu
     direto.login()
     assert direto._req("POST", "/auth/certificado", corpo, com_certificado=False).status_code == 503
     assert f.login()["access_token"]                                                                   # o resto da borda segue
+
+def test_sinais_vitais_pelo_bridge_viram_alerta_quando_fora_do_limiar(ambiente):
+    """Cliente-firmware -> bridge -> borda -> analise (em memoria): duas leituras de temperatura corporal acima do limiar
+    geram um alerta gravado em `alertas`. O alerta aparece no estado do cuidador (coberto nos testes do servidor)."""
+    import json
+    from datetime import datetime, timezone
+    from analise import api as api_analise, nucleo
+    from flow_db import repositorios
+ 
+    analise = api_analise.Analise(relogio=lambda: datetime.now(timezone.utc), estado=nucleo.novo_estado())
+ 
+    def transporte(metodo, caminho, corpo, timeout_s):
+        corpo = None if corpo is None else json.loads(json.dumps(corpo))
+        return json.loads(json.dumps(analise.tratar(metodo, caminho, corpo), default=str))
+ 
+    server.configurar_analise(transporte).restaurar()
+    f = _online(ambiente)
+    for seq in (1, 2):
+        r = f._req("POST", "/dados", {"schemaVersion": 3, "eventType": "sinais.leitura", "deviceId": f.device_id,
+                                      "entityId": "idoso", "eventTimeMs": seq * 3000, "sequence": seq,
+                                      "temperaturaCorporalC": 38.7, "user_id": f.user_id, "source": "wokwi"})
+        assert r.status_code == 200 and r.json()["status"] == "ok"
+        server.ciclo_pipeline()
+    (alerta,) = repositorios.banco_falso().tabelas["alertas"]
+    assert alerta["tipo"] == "temperatura_corporal_alta" and alerta["user_id"] == f.user_id

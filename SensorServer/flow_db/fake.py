@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Sequence
 
-from .repo import Repo
+from .repo import Repo, inicio_do_bucket
 
 TABELAS = ("leituras", "comandos_push", "alertas", "confirmacoes", "episodios", "estado_dispositivo", "contas", "sessoes")
 COM_ID = {"leituras", "comandos_push", "alertas", "confirmacoes"}
@@ -18,6 +18,42 @@ COM_ID = {"leituras", "comandos_push", "alertas", "confirmacoes"}
 _FONTES = {"app", "wokwi"}
 _CANAIS_COMANDO = {"app", "wokwi", "todos"}
 _ESTADOS_EPISODIO = {"aberto", "aguardando_confirmacao", "encerrado"}
+_EVENTOS_DO_RESUMO = {"sinais.leitura", "imobilidade.leitura", "telemetria", "leitura_ambiente"}
+
+
+def _numero(valor):
+    """O valor se for numero JSON (nao booleano), senao None: o `jsonb_typeof = 'number'` do banco."""
+    return valor if isinstance(valor, (int, float)) and not isinstance(valor, bool) else None
+
+
+def _bloco(payload: dict, *caminho):
+    for chave in caminho:
+        payload = payload.get(chave) if isinstance(payload, dict) else None
+    return _numero(payload)
+
+
+def _temperatura_corporal(l: dict):
+    v = _bloco(l["payload"], "temperaturaCorporalC") if l["fonte"] == "wokwi" and l["tipo_evento"] == "sinais.leitura" else None
+    return v if v is not None and 30.0 <= v <= 43.0 else None
+
+
+def _atividade(l: dict):
+    """wokwi: `value` entre 0 e 160 (o sentinela -1 fica de fora). app: |modulo - gravidade| com o modulo entre 0 e 160."""
+    if l["fonte"] == "wokwi" and l["tipo_evento"] == "imobilidade.leitura":
+        v = _bloco(l["payload"], "value")
+        return v if v is not None and 0.0 <= v <= 160.0 else None
+    if l["fonte"] == "app":
+        v = _bloco(l["payload"], "acelerometro", "magnitude")
+        return abs(v - 9.81) if v is not None and 0.0 <= v <= 160.0 else None
+    return None
+
+
+def _luz(l: dict):
+    v = _bloco(l["payload"], "leitura_ambiente", "luminosidade") if l["fonte"] == "app" else None
+    return v if v is not None and v >= 0.0 else None
+
+
+_METRICAS = {"temperatura_corporal": _temperatura_corporal, "atividade": _atividade, "luz": _luz}
 
 
 def _agora() -> datetime:
@@ -180,6 +216,32 @@ class BancoFalso(Repo):
                                   "atualizado_em", ("episodio_id", "device_id", "tipo", "estado", "aberto_em",
                                                     "atualizado_em", "encerrado_em", "motivo_encerramento")),
         }
+
+    def serie_agregada(self, user_id, inicio, fim, bucket_segundos):
+        """Calcula em Python o que o banco real tira dos resumos continuos (mesmas metricas e mesmas regras por fonte). Nao
+        imita compressao nem a defasagem do resumo."""
+        grupos: dict[tuple, dict[str, list[float]]] = {}
+        for l in self._selecionar("leituras", lambda l: l["user_id"] == user_id and inicio <= l["instante_ingestao"] < fim
+                                  and l["tipo_evento"] in _EVENTOS_DO_RESUMO):
+            valores = {nome: f(l) for nome, f in _METRICAS.items()}
+            if all(v is None for v in valores.values()):
+                continue
+            grupo = grupos.setdefault((inicio_do_bucket(l["instante_ingestao"], bucket_segundos), l["fonte"]),
+                                      {nome: [] for nome in _METRICAS})
+            for nome, v in valores.items():
+                if v is not None:
+                    grupo[nome].append(v)
+        return [{"instante": instante, "fonte": fonte,
+                 **{nome: {"contagem": len(v), "min": min(v), "media": sum(v) / len(v), "max": max(v)} if v else None
+                    for nome, v in metricas.items()}}
+                for (instante, fonte), metricas in sorted(grupos.items())]
+
+    def contar_alertas(self, user_id, inicio, fim, bucket_segundos):
+        contagem: dict[tuple, int] = {}
+        for a in self._selecionar("alertas", lambda a: a["user_id"] == user_id and inicio <= a["instante"] < fim):
+            chave = (inicio_do_bucket(a["instante"], bucket_segundos), a["tipo"])
+            contagem[chave] = contagem.get(chave, 0) + 1
+        return [{"instante": instante, "tipo": tipo, "contagem": n} for (instante, tipo), n in sorted(contagem.items())]
 
     def criar_conta(self, c: dict) -> bool:
         with self._lock:

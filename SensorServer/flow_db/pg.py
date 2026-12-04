@@ -7,6 +7,9 @@ from ._pg import PgBase, jsonb
 from .repo import Repo
 
 
+_METRICAS = ("temperatura_corporal", "atividade", "luz")
+
+
 class Pg(PgBase, Repo):
     def gravar_leituras(self, leituras: Sequence[dict]) -> int:
         if not leituras:
@@ -128,6 +131,41 @@ class Pg(PgBase, Repo):
                 " FROM episodios WHERE user_id = %s AND (estado <> 'encerrado' OR atualizado_em >= %s)"
                 " ORDER BY atualizado_em DESC LIMIT %s", (user_id, desde, limite)).fetchall()
         return {"alertas": alertas, "confirmacoes": confirmacoes, "episodios": episodios}
+
+    def serie_agregada(self, user_id: int, inicio: datetime, fim: datetime, bucket_segundos: int) -> list[dict]:
+        # Le so os resumos continuos, nunca `leituras`. Bucket de 1 dia: o resumo por dia, que ja e o dia local. Menor que
+        # 1 dia: o resumo por hora, reagrupado com time_bucket a partir da meia-noite de America/Sao_Paulo (a mesma origem
+        # de `inicio_do_bucket`). A media nao e gravada: e soma / contagem. A soma de bigint volta numeric, por isso o ::bigint.
+        if bucket_segundos == 86400:
+            colunas = ", ".join(f"{m}_contagem::bigint AS {m}_contagem, {m}_soma, {m}_minima, {m}_maxima" for m in _METRICAS)
+            consulta = (f"SELECT dia AS instante, fonte, {colunas} FROM resumo_dia"
+                        " WHERE user_id = %s AND dia >= %s AND dia < %s ORDER BY dia, fonte")
+            params: list = [user_id, inicio, fim]
+        else:
+            colunas = ", ".join(f"sum({m}_contagem)::bigint AS {m}_contagem, sum({m}_soma) AS {m}_soma,"
+                                f" min({m}_minima) AS {m}_minima, max({m}_maxima) AS {m}_maxima" for m in _METRICAS)
+            consulta = (f"SELECT time_bucket(make_interval(secs => %s::double precision), hora, 'America/Sao_Paulo') AS instante,"
+                        f" fonte, {colunas} FROM resumo_hora WHERE user_id = %s AND hora >= %s AND hora < %s"
+                        " GROUP BY 1, 2 ORDER BY 1, 2")
+            params = [bucket_segundos, user_id, inicio, fim]
+        with self._cx() as conn:
+            linhas = conn.execute(consulta, params).fetchall()
+        serie = []
+        for l in linhas:
+            medidas = {m: ({"contagem": l[f"{m}_contagem"], "min": l[f"{m}_minima"],
+                            "media": l[f"{m}_soma"] / l[f"{m}_contagem"], "max": l[f"{m}_maxima"]}
+                           if l[f"{m}_contagem"] else None) for m in _METRICAS}
+            if any(medidas.values()):
+                serie.append({"instante": l["instante"], "fonte": l["fonte"], **medidas})
+        return serie
+
+    def contar_alertas(self, user_id: int, inicio: datetime, fim: datetime, bucket_segundos: int) -> list[dict]:
+        # Direto da tabela `alertas` (sem o limite de itens do historico), no mesmo bucket local da serie.
+        with self._cx() as conn:
+            return conn.execute(
+                "SELECT time_bucket(make_interval(secs => %s::double precision), instante, 'America/Sao_Paulo') AS instante,"
+                " tipo, count(*) AS contagem FROM alertas WHERE user_id = %s AND instante >= %s AND instante < %s"
+                " GROUP BY 1, 2 ORDER BY 1, 2", (bucket_segundos, user_id, inicio, fim)).fetchall()
 
     def criar_conta(self, c: dict) -> bool:
         with self._cx() as conn:

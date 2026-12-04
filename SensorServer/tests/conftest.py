@@ -42,6 +42,7 @@ from werkzeug.serving import make_server  # noqa: E402
 from analise import regra_imobilidade  # noqa: E402
 from analise import regra_luz  # noqa: E402
 from analise import regra_queda  # noqa: E402
+from analise import regra_sinais  # noqa: E402
 from borda import auth  # noqa: E402
 from borda import efeitos  # noqa: E402
 from borda import server  # noqa: E402
@@ -61,7 +62,7 @@ def _limpar_estado() -> None:
     auth._bloqueado_ate.clear()
     for d in (regra_queda._estados, regra_queda._ultimo_log_desatualizada, regra_queda._episodios,
               regra_queda._mensagens, regra_queda._ultimo_ts_app, regra_imobilidade._estados,
-              regra_luz._estados):
+              regra_luz._estados, regra_sinais._estados):
         d.clear()
     server._fila_leituras.clear()
     server._em_gravacao = 0

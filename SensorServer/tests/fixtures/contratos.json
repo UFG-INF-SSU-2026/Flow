@@ -1193,5 +1193,131 @@
         "source": "app"
       }
     }
+  },
+  "wokwi-sinais": {
+    "validos": {
+      "v3_sem_schemaVersion": {
+        "eventType": "sinais.leitura",
+        "deviceId": "bridge-dev",
+        "entityId": "idoso-sim",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "temperaturaCorporalC": 36.6
+      },
+      "v3_com_schemaVersion_e_roteamento": {
+        "eventType": "sinais.leitura",
+        "deviceId": "bridge-dev",
+        "entityId": "idoso-sim",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "temperaturaCorporalC": 36.6,
+        "schemaVersion": 3,
+        "user_id": 1,
+        "source": "wokwi"
+      },
+      "v3_temperatura_inteira": {
+        "eventType": "sinais.leitura",
+        "deviceId": "bridge-dev",
+        "entityId": "idoso-sim",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "temperaturaCorporalC": 38
+      }
+    },
+    "invalidos": {
+      "sem_temperaturaCorporalC": {
+        "eventType": "sinais.leitura",
+        "deviceId": "bridge-dev",
+        "entityId": "idoso-sim",
+        "eventTimeMs": 42000,
+        "sequence": 42
+      },
+      "temperaturaCorporalC_texto": {
+        "eventType": "sinais.leitura",
+        "deviceId": "bridge-dev",
+        "entityId": "idoso-sim",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "temperaturaCorporalC": "36.6"
+      },
+      "temperaturaCorporalC_booleano": {
+        "eventType": "sinais.leitura",
+        "deviceId": "bridge-dev",
+        "entityId": "idoso-sim",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "temperaturaCorporalC": true
+      },
+      "sem_deviceId": {
+        "eventType": "sinais.leitura",
+        "entityId": "idoso-sim",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "temperaturaCorporalC": 36.6
+      },
+      "sem_sequence": {
+        "eventType": "sinais.leitura",
+        "deviceId": "bridge-dev",
+        "entityId": "idoso-sim",
+        "eventTimeMs": 42000,
+        "temperaturaCorporalC": 36.6
+      },
+      "sequence_decimal": {
+        "eventType": "sinais.leitura",
+        "deviceId": "bridge-dev",
+        "entityId": "idoso-sim",
+        "eventTimeMs": 42000,
+        "sequence": 42.5,
+        "temperaturaCorporalC": 36.6
+      },
+      "eventType_de_imobilidade": {
+        "eventType": "imobilidade.leitura",
+        "deviceId": "bridge-dev",
+        "entityId": "idoso-sim",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "temperaturaCorporalC": 36.6
+      }
+    }
+  },
+  "alerta-sinais": {
+    "validos": {
+      "alerta_completo": {
+        "tipo": "alerta_temperatura_corporal_alta",
+        "deviceId": "bridge-dev",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "temperaturaCorporalC": 38.2,
+        "limiarC": 37.8,
+        "mensagem": "Temperatura corporal acima do limite"
+      }
+    },
+    "invalidos": {
+      "sem_limiarC": {
+        "tipo": "alerta_temperatura_corporal_alta",
+        "deviceId": "bridge-dev",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "temperaturaCorporalC": 38.2,
+        "mensagem": "Temperatura corporal acima do limite"
+      },
+      "tipo_errado": {
+        "tipo": "alerta_luz_inadequada",
+        "deviceId": "bridge-dev",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "temperaturaCorporalC": 38.2,
+        "limiarC": 37.8,
+        "mensagem": "Temperatura corporal acima do limite"
+      },
+      "sem_mensagem": {
+        "tipo": "alerta_temperatura_corporal_alta",
+        "deviceId": "bridge-dev",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "temperaturaCorporalC": 38.2,
+        "limiarC": 37.8
+      }
+    }
   }
 }

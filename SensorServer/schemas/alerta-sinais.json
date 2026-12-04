@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "flow/alerta-sinais",
+  "title": "Alerta de sinais vitais (payload da tabela alertas)",
+  "type": "object",
+  "required": [
+    "tipo",
+    "deviceId",
+    "eventTimeMs",
+    "sequence",
+    "temperaturaCorporalC",
+    "limiarC",
+    "mensagem"
+  ],
+  "properties": {
+    "tipo": {
+      "const": "alerta_temperatura_corporal_alta"
+    },
+    "deviceId": {
+      "type": "string"
+    },
+    "eventTimeMs": {
+      "type": "number"
+    },
+    "sequence": {
+      "type": "integer"
+    },
+    "temperaturaCorporalC": {
+      "type": "number"
+    },
+    "limiarC": {
+      "type": "number"
+    },
+    "mensagem": {
+      "type": "string"
+    }
+  }
+}

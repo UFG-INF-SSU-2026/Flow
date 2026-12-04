@@ -31,6 +31,7 @@ from comum.contrato_analise import (  # noqa: F401  (reexportados: o nucleo e qu
 from analise import regra_imobilidade
 from analise import regra_luz
 from analise import regra_queda
+from analise import regra_sinais
 
 # Resultado da cascata de validacao de um evento wokwi (so ACEITO alimenta a regra de queda).
 WOKWI_INVALIDO = "INVALIDO"
@@ -49,16 +50,17 @@ DESCARTE_FALHA = "falha_na_regra"
 # ============================================================================
 @dataclass
 class EstadoRegras:
-    """O estado em memoria das tres regras. Cada `EstadoRegras` e um mundo a parte."""
+    """O estado em memoria das regras. Cada `EstadoRegras` e um mundo a parte."""
     queda: regra_queda.EstadoQueda = field(default_factory=regra_queda.EstadoQueda)
     imobilidade: regra_imobilidade.EstadoImobilidade = field(default_factory=regra_imobilidade.EstadoImobilidade)
     luz: regra_luz.EstadoLuz = field(default_factory=regra_luz.EstadoLuz)
+    sinais: regra_sinais.EstadoSinais = field(default_factory=regra_sinais.EstadoSinais)
 
 
 def limpar_estado(estado: EstadoRegras) -> None:
     """Esvazia, NO LUGAR, todas as tabelas do estado (quem guarda referencia a elas, como os modulos de regra com o PADRAO,
     continua enxergando as mesmas). Usado na restauracao da analise."""
-    for sub in (estado.queda, estado.imobilidade, estado.luz):
+    for sub in (estado.queda, estado.imobilidade, estado.luz, estado.sinais):
         for f in fields(sub):
             valor = getattr(sub, f.name)
             if isinstance(valor, dict):
@@ -72,7 +74,7 @@ def novo_estado() -> EstadoRegras:
 
 # O estado PADRAO: as tabelas dos proprios modulos de regra (quem chama os modulos direto, como as chamadas avulsas e os
 # testes, enxerga as mesmas tabelas). O laco da analise usa um estado proprio (`novo_estado()`).
-PADRAO = EstadoRegras(regra_queda.PADRAO, regra_imobilidade.PADRAO, regra_luz.PADRAO)
+PADRAO = EstadoRegras(regra_queda.PADRAO, regra_imobilidade.PADRAO, regra_luz.PADRAO, regra_sinais.PADRAO)
 
 
 # ============================================================================
@@ -168,6 +170,31 @@ def _regra_de_imobilidade(estado: EstadoRegras, leitura: Leitura, payload: dict,
     return WOKWI_ACEITO, alerta
 
 
+def _regra_de_sinais(estado: EstadoRegras, leitura: Leitura, payload: dict, d: Decisoes) -> None:
+    """Sinais vitais: sinais.leitura -> validacao -> faixa plausivel -> deduplicacao -> regra de temperatura corporal ->
+    alerta. Nao alimenta a imobilidade, o resumo de estado nem a queda. Nenhum log traz o valor da temperatura."""
+    erros = contratos.validar("wokwi-sinais", payload)
+    if erros:
+        print(f"  [sinais] evento descartado (estrutura invalida): {'; '.join(erros[:3])}")
+        d.descartes.append(Descarte(leitura.user_id, leitura.device_id, DESCARTE_ESTRUTURA, "sinais"))
+        return
+    try:
+        regra_sinais.validar_evento(payload)
+    except regra_sinais.EventoInvalido as e:
+        print(f"  [sinais] evento descartado (invalido): {e}")
+        d.descartes.append(Descarte(leitura.user_id, leitura.device_id, DESCARTE_SEMANTICA, "sinais"))
+        return
+    if regra_sinais.eh_duplicado(leitura.user_id, payload, estado=estado.sinais):
+        print(f"  [sinais] evento descartado (duplicado/atrasado, sequence={payload.get('sequence')})")
+        d.descartes.append(Descarte(leitura.user_id, leitura.device_id, DESCARTE_DUPLICADA, "sinais"))
+        return
+    alerta = regra_sinais.avaliar_regra(leitura.user_id, payload, estado=estado.sinais)
+    if alerta is not None:
+        print(f"  [sinais] alerta emitido ({alerta['tipo']}) deviceId={leitura.device_id}")
+        d.alertas.append(Alerta(leitura.user_id, leitura.device_id, "temperatura_corporal_alta", alerta,
+                                const_comum.SCHEMA_VERSION_WOKWI, leitura.instante))
+
+
 def _resumo_de_estado(estado: EstadoRegras, leitura: Leitura, d: Decisoes) -> None:
     """Resumo do estado de imobilidade do dispositivo. Nunca levanta: um resumo perdido nao vale uma leitura."""
     try:
@@ -208,6 +235,13 @@ def processar_leitura(estado: EstadoRegras, leitura: Leitura) -> Decisoes:
                     _falha_na_regra("leitura_ambiente", e, leitura, d)
                 alimenta_queda = not regra_queda.eh_duplicado_app(leitura.user_id, leitura.device_id, payload,
                                                                   estado=estado.queda)
+            elif leitura.fonte == "wokwi" and payload.get("eventType") == regra_sinais.TIPO_EVENTO:
+                # Sinais vitais: roteados antes da cascata de imobilidade e nunca alimentam a queda.
+                alimenta_queda = False
+                try:
+                    _regra_de_sinais(estado, leitura, payload, d)
+                except Exception as e:  # noqa: BLE001
+                    _falha_na_regra("sinais", e, leitura, d)
             elif leitura.fonte == "wokwi":
                 # Para o wokwi a queda depende so do estado ACEITO: excecao no fluxo legado = nao aceito.
                 try:

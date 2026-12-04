@@ -8,6 +8,7 @@ sketch/build/
 uu.md
 .env
 *.patch
+*.whl
 *.diff
 **/segredos.h
 

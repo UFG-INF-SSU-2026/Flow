@@ -142,6 +142,16 @@ RETENCAO_HISTORICO_DIAS = 90
 HISTORICO_CUIDADOR_MAX = 150
 ULTIMOS_ALERTAS_CUIDADOR = 3
 
+# Resumo do cuidador (GET /cuidador/<user_id>/resumo?periodo=...): lista fechada de periodos, com a duracao em dias e o tamanho
+# do bucket (s) de cada ponto da serie. Periodo curto usa o resumo por hora, o de 1 dia, o resumo por dia: o banco escolhe pelo
+# tamanho do bucket. Os dias do periodo sao multiplos do bucket e nunca passam de RETENCAO_HISTORICO_DIAS (o que o banco guarda).
+PERIODOS_RESUMO_CUIDADOR = {
+    "7d": {"dias": 7, "bucket_s": 6 * 3600},
+    "15d": {"dias": 15, "bucket_s": 12 * 3600},
+    "30d": {"dias": 30, "bucket_s": 24 * 3600},
+    "90d": {"dias": 90, "bucket_s": 24 * 3600},
+}
+
 # ===========================================================================
 # 6. DESLIGAMENTO ORDENADO
 # ===========================================================================
