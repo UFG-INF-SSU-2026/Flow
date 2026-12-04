@@ -61,7 +61,9 @@ $$;
 CREATE MATERIALIZED VIEW resumo_hora
 WITH (timescaledb.continuous, timescaledb.materialized_only = true) AS
 SELECT
-    time_bucket('1 hour', instante_ingestao) AS hora,
+    -- Origem 03:00 UTC (meia-noite local): a hora e a mesma de sempre, mas o resumo por dia (0004) so aceita a origem
+    -- dele se for igual a deste.
+    time_bucket('1 hour', instante_ingestao, origin => '2000-01-01 03:00:00+00'::timestamptz) AS hora,
     user_id,
     fonte,
     count(temperatura_corporal_valida(fonte, tipo_evento, payload)) AS temperatura_corporal_contagem,
