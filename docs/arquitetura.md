@@ -699,7 +699,7 @@ A telemetria é leitura de estado, não comando irreversível; por isso a resili
 - **Autenticação** por conta (senha com scrypt, tokens de curta duração, refresh rotativo, bloqueio por tentativas) e, para os dispositivos, **certificado de cliente** emitido pelo servidor e ligado à conta e ao `device_id` do token (seção 5).
 - **Autorização** negando por padrão, em dois estágios, com a identidade vinda do token e nunca do que o cliente declara.
 - **Auditoria** de negações.
-- **Banco com privilégio mínimo:** a borda entra como `flow_borda` (só `SELECT`/`INSERT`/`UPDATE`/`DELETE`, sem DDL); a credencial administrativa fica fora dos serviços (só `docker compose`, `python -m flow_db` e backup).
+- **Banco com privilégio mínimo:** a borda entra como `flow_borda` (só `SELECT`/`INSERT`/`UPDATE`/`DELETE` nas tabelas do app, sem DDL, e **só leitura** nos resumos contínuos); a credencial administrativa fica fora dos serviços (só `docker compose`, `python -m flow_db` e backup).
 - **Segredos fora do repositório:** `FLOW_JWT_SECRET` em `SensorServer/.env` (fora do Git) ou variável de ambiente; a pasta `certs/` (a CA e as chaves privadas do TLS) ignorada pelo Git (contas e sessões ficam no banco, não em arquivo); sem o segredo, ou sem o certificado, o servidor não sobe; a chave da CA (`ca.key`) só o script de geração lê, e a da CA de dispositivos só a borda; `sketch/segredos.h` (conta do firmware) e `local.properties` também ficam fora do Git.
 
 ### 13.2 Limitações assumidas (projeto acadêmico)
@@ -721,6 +721,7 @@ São escolhas de escopo; cada uma traz o caminho para produção.
 - **Tokens no aparelho** em `SharedPreferences` privado; produção: Android Keystore.
 - **Detecção de queda** por limiares iniciais, sem validação com dados reais.
 - **Conexão de push que morre em silêncio** leva até 40 s para ser percebida pelo app e pelo bridge, mais que a validade de um pedido de confirmação (cerca de 7 s); um pedido nesse intervalo fecha como `EXPIRADO` (10.5). Produção: keepalive e prazo de leitura mais curtos.
+- **Resumos e compressão do banco:** os resumos por hora e por dia têm defasagem (até cerca de 1 h 30; o dia em curso só entra depois de terminar), e a compressão e os resumos **não foram verificados em volume real**, só com dados sintéticos pequenos (`docs/banco.md`).
 - **Cuidador por consulta:** o cuidador vê estado e histórico quando abre o app (polling); não é avisado no momento do episódio.
 
 ### 13.3 Localização (dado sensível)
@@ -793,6 +794,5 @@ Itens abstratos que **não** são elementos novos do sistema (esses estão em 2.
 
 - **Serviço de notificação aos cuidadores:** seria um terceiro serviço, **cliente da borda** (conta com papel `cuidador`, HTTPS, token e certificado), nunca do banco nem da análise; leria a rota de histórico do cuidador, que já existe. Receita em `docs/notificacao-cuidador.md`; o serviço não existe.
 - **Chave AES por dispositivo:** hoje fixa e compartilhada (13.2).
-- **Compressão e resumos contínuos** (hora/dia): não feitos, de propósito, porque nenhuma regra os usa. A retenção existe (`leituras` 14 dias pela política do TimescaleDB; `alertas`, `confirmacoes`, `episodios` encerrados e `comandos_push`, 90 dias, por um passo horário da borda). Ver `docs/banco.md`.
 - **Auditoria de negações em banco:** hoje a negação vai só para o log; guardar em tabela fica para quando for necessária.
 - **Fila de espera durável:** as filas de leituras e de itens à espera da análise são em memória; se a borda cair com a fila cheia, o que não foi gravado se perde (a análise se refaz do banco).

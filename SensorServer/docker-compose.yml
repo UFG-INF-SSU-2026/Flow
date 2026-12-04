@@ -1,4 +1,4 @@
-# Banco do SensorServer (PostgreSQL com a extensao TimescaleDB, usada so na tabela "leituras"). SO a borda conversa com ele.
+# Banco do SensorServer (PostgreSQL com a extensao TimescaleDB: hypertable, resumos continuos e compressao em "leituras"). SO a borda conversa com ele.
 #
 #   Subir:      docker compose up -d
 #   Ver estado: docker compose ps          (aguarde "healthy")
@@ -26,9 +26,12 @@ name: flow
 services:
   db:
     # PostgreSQL 17 com o TimescaleDB ja carregado na subida (a tabela "leituras" vira hypertable na migracao 0001).
-    # A versao MAIOR do PostgreSQL (17) fica fixa: trocar exige dump/restore do volume. Esta imagem e baseada em Alpine,
+    # A versao do TimescaleDB fica FIXA em 2.30.2 (a API de compressao e de resumos continuos muda entre versoes, e as
+    # migracoes 0003 a 0006 foram escritas para ela). Para atualizar: trocar a tag, subir, rodar
+    # "ALTER EXTENSION timescaledb UPDATE" no banco (e ler as notas da versao) e so entao mexer nas migracoes.
+    # A versao MAIOR do PostgreSQL (17) tambem fica fixa: trocar exige dump/restore do volume. Esta imagem e baseada em Alpine,
     # entao um volume criado com a imagem "postgres:17" simples NAO serve: recrie com "docker compose down -v".
-    image: timescale/timescaledb:latest-pg17
+    image: timescale/timescaledb:2.30.2-pg17
     container_name: flow-db
     restart: unless-stopped
 

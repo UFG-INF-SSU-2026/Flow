@@ -81,7 +81,10 @@ def aplicar(conn=None, diretorio: Path = DIRETORIO) -> list[int]:
 def garantir_papel_borda(conn=None) -> None:
     """Cria o papel da borda (ou so atualiza a senha, se ja existe) e concede o minimo: conectar, usar o esquema `public`,
     SELECT/INSERT/UPDATE/DELETE nas tabelas (as de hoje e as futuras, `ALTER DEFAULT PRIVILEGES`) e usar as sequencias.
-    Sem DDL; em `schema_migrations` so le (a subida confere a versao). Idempotente. Usa a conexao administrativa."""
+    Sem DDL; em `schema_migrations` so le (a subida confere a versao). Nos agregados continuos (resumos por hora e por dia,
+    cada um uma view mais a tabela interna onde o TimescaleDB guarda o resultado) so le: quem os mantem e o job do TimescaleDB,
+    como dono. Como os privilegios padrao dao escrita em tudo, o corte vem DEPOIS deles, a cada execucao. Idempotente. Usa a
+    conexao administrativa."""
     import psycopg
     from psycopg import sql
     senha = config.senha_borda()
@@ -105,6 +108,11 @@ def garantir_papel_borda(conn=None) -> None:
             "REVOKE INSERT, UPDATE, DELETE ON schema_migrations FROM {p}",
         ):
             conn.execute(sql.SQL(comando).format(banco=sql.Identifier(banco), p=papel))
+        for esquema, visao, esquema_interno, tabela_interna in conn.execute(
+                "SELECT view_schema, view_name, materialization_hypertable_schema, materialization_hypertable_name "
+                "FROM timescaledb_information.continuous_aggregates").fetchall():
+            for objeto in (sql.Identifier(esquema, visao), sql.Identifier(esquema_interno, tabela_interna)):
+                conn.execute(sql.SQL("REVOKE INSERT, UPDATE, DELETE ON {} FROM {}").format(objeto, papel))
     finally:
         if proprio:
             conn.close()
