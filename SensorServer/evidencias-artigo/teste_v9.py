@@ -19,7 +19,7 @@ Preparacao:
     - Contas existentes: bridge1 (dispositivo, user_id 1) e cuidador1 (cuidador, user_id 1).
     - Espere pelo menos 10 s desde o ultimo episodio (COOLDOWN_S): dentro desse intervalo nenhum episodio novo abre.
 
-Como rodar (na pasta SensorServer/):
+Como rodar (na pasta SensorServer/evidencias-artigo/):
     pip install requests
     $env:FLOW_BRIDGE_SECRET="<senha do bridge1>"; $env:FLOW_CUIDADOR_SECRET="<senha do cuidador1>"
     python teste_v9.py
@@ -41,7 +41,13 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-# Imports do proprio projeto: por isso o script roda DENTRO de SensorServer/.
+# Imports do proprio projeto (SensorServer/): a raiz entra no sys.path, o script roda de qualquer pasta.
+# Estes scripts ficam em SensorServer/evidencias-artigo/, mas importam pacotes de SensorServer/ (borda, comum). Por isso a
+# raiz do projeto entra no caminho de importacao, e o script roda de qualquer pasta.
+RAIZ = Path(__file__).resolve().parent.parent
+if str(RAIZ) not in sys.path:
+    sys.path.insert(0, str(RAIZ))
+
 from borda.crypto_utils import decrypt_payload, encrypt_payload
 from comum import const as const_comum
 from comum import tls

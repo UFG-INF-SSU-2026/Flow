@@ -12,7 +12,7 @@ do servidor. Por isso este script prova o V2 sem esperar anoitecer: manda a MESM
 Faz o papel do app (conta idoso1) e confere como o cuidador (conta cuidador1) pelo historico.
 
 Preparacao: banco, borda E ANALISE no ar; contas idoso1 e cuidador1 do mesmo user_id.
-Como rodar (em SensorServer/, junto com v_comum.py):
+Como rodar (em SensorServer/evidencias-artigo/, junto com v_comum.py):
     $env:FLOW_IDOSO_SECRET="<senha do idoso1>"; $env:FLOW_CUIDADOR_SECRET="<senha do cuidador1>"
     python teste_v2.py
 Cada execucao usa um device_id novo (a regra guarda estado por dispositivo), entao pode ser repetida.
@@ -24,7 +24,7 @@ from pathlib import Path
 
 import requests
 
-import SensorServer.evidencias.v_comum as c
+import v_comum as c
 
 FUSO = timezone(timedelta(hours=-3))                 # o mesmo do seu relogio (America/Buenos_Aires); so a HORA importa
 CCT_FRIO = 6500                                      # acima do limiar de 4500 K

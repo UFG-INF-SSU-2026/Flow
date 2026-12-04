@@ -9,7 +9,7 @@ Reproduz, pelo MESMO caminho do Wokwi (ESP32 -> bridge -> borda), tres situacoes
                    de cliente (mTLS)
   todos            roda os tres, em ordem
 
-Como rodar (dentro da pasta SensorServer/, com banco, borda e bridge no ar):
+Como rodar (dentro da pasta SensorServer/evidencias-artigo/, com banco, borda e bridge no ar):
 
     python teste_v4.py sem-token
     python teste_v4.py senha-errada
@@ -26,12 +26,19 @@ Para destravar uma conta, reinicie a borda (o bloqueio fica so em memoria).
 import getpass
 import json
 import sys
+from pathlib import Path
 
 import requests
 import urllib3
 
-# Estes dois imports vem do proprio projeto (SensorServer/borda/crypto_utils.py). E por isso que o script precisa ser
-# executado dentro de SensorServer/: la o Python enxerga o pacote "borda".
+# Este import vem do proprio projeto (SensorServer/borda/crypto_utils.py). O script fica em evidencias-artigo/, entao a
+# raiz SensorServer/ entra no sys.path para o Python enxergar o pacote "borda".
+# Estes scripts ficam em SensorServer/evidencias-artigo/, mas importam pacotes de SensorServer/ (borda, comum). Por isso a
+# raiz do projeto entra no caminho de importacao, e o script roda de qualquer pasta.
+RAIZ = Path(__file__).resolve().parent.parent
+if str(RAIZ) not in sys.path:
+    sys.path.insert(0, str(RAIZ))
+
 from borda.crypto_utils import decrypt_payload, encrypt_payload
 
 # ---------------------------------------------------------------------------------------------------------------------

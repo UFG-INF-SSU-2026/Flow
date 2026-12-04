@@ -12,7 +12,7 @@ Uso:
     python teste_v6_captura.py                               # borda local, https://127.0.0.1:5000
     python teste_v6_captura.py 127.0.0.1:5443 --host host.wokwi.internal   # bridge (nome do certificado)
     python teste_v6_captura.py 192.168.0.10:5000             # borda pelo IP da rede
-    --ca caminho\\para\\ca.crt   (padrao: certs/ca.crt, a CA do projeto)
+    --ca caminho\\para\\ca.crt   (padrao: SensorServer/certs/ca.crt, a CA do projeto)
 
 Limite: captura a conexao DESTE script (que usa o mesmo TLS do app e do firmware); nao ve o trafego do celular. Para
 provar o do celular, use o Wireshark/tcpdump (ou repita com o IP da rede e use o app ao mesmo tempo, sem este script).
@@ -22,6 +22,7 @@ import http.client
 import socket
 import ssl
 import threading
+from pathlib import Path
 
 SEGREDO = "SEGREDO-DE-TESTE-123"                    # texto que NAO pode aparecer nos bytes capturados
 PROCURADOS = [b"HTTP/1.", b"GET /health", b"POST /auth", b"Authorization", b"Bearer", b"Content-Type",
@@ -82,7 +83,7 @@ def registros_tls(fluxo: bytes) -> tuple[list[tuple[int, int, int]], bool]:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("alvo", nargs="?", default="127.0.0.1:5000", help="host:porta do servidor (borda 5000, bridge 5443)")
-    ap.add_argument("--ca", default="certs/ca.crt")
+    ap.add_argument("--ca", default=str(Path(__file__).resolve().parent.parent / "certs" / "ca.crt"))
     ap.add_argument("--host", default=None, help="nome para o cabecalho Host/SNI (ex.: host.wokwi.internal no bridge)")
     a = ap.parse_args()
     host, porta = a.alvo.rsplit(":", 1)

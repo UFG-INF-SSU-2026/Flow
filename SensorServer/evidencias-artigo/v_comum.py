@@ -1,8 +1,8 @@
 """
 v_comum.py - pecas compartilhadas pelos scripts de verificacao manual (teste_v2, v3, v5, v6) do projeto Flow.
 
-Copie este arquivo JUNTO com os teste_v*.py para a pasta SensorServer/ (os scripts o importam). Ele usa modulos do proprio
-projeto (borda.crypto_utils, comum.tls), por isso tudo roda DENTRO de SensorServer/. A verificacao TLS nunca e desligada:
+Fica JUNTO com os teste_v*.py, em SensorServer/evidencias-artigo/ (os scripts o importam). Ele usa modulos do proprio
+projeto (borda.crypto_utils, comum.tls), que ficam em SensorServer/; a raiz e adicionada ao sys.path automaticamente. A verificacao TLS nunca e desligada:
 a confianca e a CA do projeto (certs/ca.crt).
 
 Variaveis opcionais: FLOW_BORDA_URL (padrao https://127.0.0.1:5000).
@@ -18,6 +18,12 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
+
+# Estes scripts ficam em SensorServer/evidencias-artigo/, mas importam pacotes de SensorServer/ (borda, comum). Por isso a
+# raiz do projeto entra no caminho de importacao, e o script roda de qualquer pasta.
+RAIZ = Path(__file__).resolve().parent.parent
+if str(RAIZ) not in sys.path:
+    sys.path.insert(0, str(RAIZ))
 
 from borda.crypto_utils import decrypt_payload, encrypt_payload
 from comum import const as const_comum

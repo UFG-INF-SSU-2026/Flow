@@ -10,7 +10,7 @@ Autenticar nao basta: cada conta so pode o que o seu papel permite, e so sobre o
 
 Preparacao: banco e borda no ar; contas cuidador1 e idoso1 existentes (INSTRUCOES.md, 1.3). A analise nao e necessaria.
 
-Como rodar (na pasta SensorServer/, junto com v_comum.py):
+Como rodar (na pasta SensorServer/evidencias-artigo/, junto com v_comum.py):
     $env:FLOW_CUIDADOR_SECRET="<senha do cuidador1>"; $env:FLOW_IDOSO_SECRET="<senha do idoso1>"
     python teste_v5.py
 Sem as variaveis, o script pergunta as senhas (sem mostrar).
@@ -20,7 +20,7 @@ from pathlib import Path
 
 import requests
 
-import SensorServer.evidencias.v_comum as c
+import v_comum as c
 
 DEVICE_CUIDADOR = "script-v5-cuidador"
 DEVICE_IDOSO = "script-v5-idoso"

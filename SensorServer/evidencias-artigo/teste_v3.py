@@ -5,8 +5,8 @@ O V3 pede: gerar dados, PARAR borda, analise e banco, subir de novo, e ver que l
 continuam no banco e o app segue logado. Parar e subir processos e com voce; o script tira uma "foto" do banco ANTES e
 compara DEPOIS. Ele consulta o PostgreSQL pelo proprio container (docker compose exec ... psql), entao nao precisa de senha.
 
-Uso (em SensorServer/, junto com v_comum.py), na ordem:
-    1. Gere dados: use o app, o Wokwi, ou  python simular_queda.py  (cria leituras e um episodio).
+Uso (em SensorServer/evidencias-artigo/), na ordem:
+    1. Gere dados: use o app, o Wokwi, ou  python ../simular_queda.py  (cria leituras e um episodio).
     2.   python teste_v3.py antes        # tira a foto e a salva em v3_antes.json
     3. Pare borda e analise (Ctrl+C), depois o banco:   docker compose stop db
     4. Suba tudo de novo:  docker compose start db   e   scripts/tudo.ps1   (ou .sh)
@@ -21,9 +21,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Estes scripts ficam em SensorServer/evidencias-artigo/, mas importam pacotes de SensorServer/ (borda, comum). Por isso a
+# raiz do projeto entra no caminho de importacao, e o script roda de qualquer pasta.
+RAIZ = Path(__file__).resolve().parent.parent
+if str(RAIZ) not in sys.path:
+    sys.path.insert(0, str(RAIZ))
+
 from comum import const as _carrega_env             # importar carrega SensorServer/.env para os.environ
 
-ARQUIVO = Path("v3_antes.json")
+ARQUIVO = Path(__file__).resolve().parent / "v3_antes.json"
 USUARIO = os.environ.get("FLOW_DB_ADMIN_USER", "flow")
 BANCO = os.environ.get("FLOW_DB_NAME", "flow")
 
@@ -41,10 +47,10 @@ CONTAGENS = {
 def psql(sql: str) -> str:
     """Roda uma consulta no container do banco e devolve o texto da primeira coluna da primeira linha."""
     p = subprocess.run(["docker", "compose", "exec", "-T", "db", "psql", "-U", USUARIO, "-d", BANCO, "-tA", "-c", sql],
-                       capture_output=True, text=True)
+                       capture_output=True, text=True, cwd=RAIZ)       # cwd: o docker-compose.yml fica em SensorServer/
     if p.returncode != 0:
         sys.exit(f"Falha ao consultar o banco: {p.stderr.strip() or p.stdout.strip()}\n"
-                 "O banco esta no ar? (docker compose ps) Rode este script em SensorServer/.")
+                 "O banco esta no ar? (docker compose ps) O docker-compose.yml deve estar em SensorServer/.")
     return p.stdout.strip().splitlines()[0] if p.stdout.strip() else ""
 
 
