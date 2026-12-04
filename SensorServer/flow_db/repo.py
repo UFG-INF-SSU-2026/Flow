@@ -6,8 +6,33 @@ Convencoes: instantes sao datetime com fuso (UTC); os dicts de entrada tem as ch
 """
 from abc import ABC, abstractmethod
 from contextlib import AbstractContextManager
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Sequence
+
+# Os buckets do resumo contam a partir da meia-noite de America/Sao_Paulo (UTC-3; o Brasil nao tem horario de verao desde
+# 2019, o mesmo pressuposto do resumo por dia do banco). Assim um bucket de 1 dia e um dia civil local e os de 6 h e 12 h
+# cabem dentro dele.
+FUSO_DOS_BUCKETS = timezone(timedelta(hours=-3))
+
+
+def inicio_do_bucket(instante: datetime, bucket_segundos: int) -> datetime:
+    """O inicio (em UTC) do bucket que contem `instante`. `bucket_segundos` e multiplo de 1 hora e divide 1 dia (3600, 21600,
+    43200, 86400...); ValueError se nao for. Serve ao banco falso e a quem monta a grade do resumo: um so lugar define o limite."""
+    if bucket_segundos < 3600 or bucket_segundos % 3600 or 86400 % bucket_segundos:
+        raise ValueError(f"bucket invalido: {bucket_segundos!r} s (multiplo de 1 hora que divide 1 dia)")
+    local = instante.astimezone(FUSO_DOS_BUCKETS)
+    meia_noite = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    passados = int((local - meia_noite).total_seconds()) // bucket_segundos
+    return (meia_noite + timedelta(seconds=passados * bucket_segundos)).astimezone(timezone.utc)
+
+
+def grade_de_buckets(inicio: datetime, fim: datetime, bucket_segundos: int) -> list[datetime]:
+    """Os inicios de todos os buckets de [inicio, fim), em ordem crescente. `inicio` e `fim` ja alinhados (ver inicio_do_bucket)."""
+    grade, atual = [], inicio
+    while atual < fim:
+        grade.append(atual)
+        atual += timedelta(seconds=bucket_segundos)
+    return grade
 
 
 class Repo(ABC):
@@ -78,6 +103,26 @@ class Repo(ABC):
         So as colunas de resumo: alertas (instante, device_id, tipo, mensagem, episodio_id), confirmacoes (instante, tipo,
         episodio_id, dados) e episodios (episodio_id, device_id, tipo, estado, aberto_em, atualizado_em, encerrado_em,
         motivo_encerramento)."""
+
+    @abstractmethod
+    def serie_agregada(self, user_id: int, inicio: datetime, fim: datetime, bucket_segundos: int) -> list[dict]:
+        """Resumo das leituras do `user_id` com instante_ingestao em [inicio, fim), em buckets de `bucket_segundos` (ver
+        inicio_do_bucket; `inicio` e `fim` alinhados a ele). Uma linha por (bucket, fonte) que tenha algum valor valido, em ordem
+        crescente de `instante` (inicio do bucket, UTC) e depois de `fonte`: {instante, fonte, temperatura_corporal, atividade,
+        luz}. Cada metrica e None (sem valor valido naquele bucket e fonte) ou {contagem, min, media, max}. Bucket sem dado nao
+        aparece: quem monta a resposta completa a grade. Um valor fora da faixa plausivel ou de tipo errado nao conta.
+        Metricas (as fontes dizem o que cada uma mede, por isso a fonte volta junto):
+          temperatura_corporal (C): so wokwi, `sinais.leitura`, campo temperaturaCorporalC entre 30 e 43;
+          atividade (aceleracao dinamica, m/s2): wokwi = `value` de `imobilidade.leitura`, de 0 a 160 (o sentinela -1 fica
+            de fora); app = |modulo de acelerometro.magnitude - 9,81|, com o modulo de 0 a 160;
+          luz (lux): so app, leitura_ambiente.luminosidade >= 0.
+        Nunca le nem devolve o bloco `localizacao` nem o payload."""
+
+    @abstractmethod
+    def contar_alertas(self, user_id: int, inicio: datetime, fim: datetime, bucket_segundos: int) -> list[dict]:
+        """Alertas do `user_id` com instante em [inicio, fim), contados por bucket (o mesmo de serie_agregada) e por tipo:
+        [{instante, tipo, contagem}], em ordem crescente de `instante` e depois de `tipo`; so as combinacoes que ocorreram.
+        Conta todos os alertas do intervalo (sem o limite de itens do historico)."""
 
     # ---- contas e sessoes de login ----
     @abstractmethod

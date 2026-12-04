@@ -79,4 +79,25 @@ def repo(pool):
     from flow_db.pg import Pg
     with psycopg.connect(config.dsn_admin(), autocommit=True) as conn:      # TRUNCATE e DDL: so o papel administrativo
         conn.execute("TRUNCATE leituras, comandos_push, alertas, confirmacoes, episodios, estado_dispositivo, contas, sessoes RESTART IDENTITY")
+        for resumo in ("resumo_hora", "resumo_dia"):      # o que ja foi materializado nao some com o TRUNCATE do bruto
+            esquema, tabela = conn.execute(
+                "SELECT materialization_hypertable_schema, materialization_hypertable_name "
+                "FROM timescaledb_information.continuous_aggregates WHERE view_name = %s", (resumo,)).fetchone()
+            conn.execute(f"DELETE FROM {esquema}.{tabela}")
     return Pg(pool)
+
+
+@pytest.fixture
+def atualizar_resumos(banco_pg):
+    """`atualizar(inicio, fim)`: materializa os resumos por hora e por dia numa janela folgada em volta de [inicio, fim). Quem
+    atualiza os resumos e o job do TimescaleDB, que roda como o papel administrativo; o teste faz o mesmo na hora."""
+    import psycopg
+    from datetime import timedelta
+    from flow_db import config
+
+    def atualizar(inicio, fim):
+        with psycopg.connect(config.dsn_admin(), autocommit=True) as conn:       # CALL nao roda dentro de transacao
+            for resumo in ("resumo_hora", "resumo_dia"):      # a hora primeiro: o dia e montado em cima dela
+                conn.execute(f"CALL refresh_continuous_aggregate('{resumo}', %s, %s)",
+                             (inicio - timedelta(days=1), fim + timedelta(days=1)))
+    return atualizar

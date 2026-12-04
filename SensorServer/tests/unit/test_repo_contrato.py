@@ -12,3 +12,8 @@ def test_contrato(caso):
 
 def test_lote_com_linha_invalida_nao_grava_nenhuma():
     contrato.lote_com_linha_invalida_nao_grava_nenhuma(BancoFalso(), ValueError)
+
+
+@pytest.mark.parametrize("caso", contrato.RESUMO, ids=lambda f: f.__name__)
+def test_contrato_do_resumo(caso):
+    caso(BancoFalso())

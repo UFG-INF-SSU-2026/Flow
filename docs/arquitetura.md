@@ -222,7 +222,7 @@ Nos canais SSE o escopo é implícito: a conexão é registrada no `user_id` do 
 | `POST /dados`, `POST /eventos` | `idoso` (fonte `app`) e `dispositivo` (fonte `wokwi`) | `user_id` e `source` conferidos com o token; `device_id` gravado é o do token (corpo divergente: `403`) |
 | `GET /push/app` | `idoso` | Só o `user_id` do token |
 | `GET /push/wokwi` | `dispositivo` | Só o `user_id` do token |
-| `GET /cuidador/<user_id>/estado`, `/historico` | `cuidador` | Só os `user_ids` do token (`403 fora_de_escopo`); sem localização |
+| `GET /cuidador/<user_id>/estado`, `/historico`, `/resumo` | `cuidador` | Só os `user_ids` do token (`403 fora_de_escopo`); sem localização |
 | `GET /dados` | **Só `admin`** | Depuração; inclui localização, quando houver (13.3) |
 | `GET /estado/<device_id>` | **Só `admin`** | Procura em todos os usuários |
 | `GET /health`, `GET /` | Anônimo | Sem dado pessoal (as únicas rotas abertas, além do login) |
@@ -308,6 +308,7 @@ Detalhe campo a campo em `docs/schemas.md`.
 | `/auth/certificado` | POST | `certificado:emitir` | Troca o CSR do dispositivo por um certificado de cliente (`docs/schemas.md`, seção 11). |
 | `/auth/ca` | POST | pública, com credencial no corpo cifrado | Entrega a CA do projeto (só o certificado público) para o app confiar no servidor. |
 | `/cuidador/<user_id>/estado`, `/cuidador/<user_id>/historico` | GET | `cuidador:ler` | Estado atual (última comunicação de cada dispositivo, episódio aberto, últimos alertas) e histórico de 90 dias (alertas, confirmações, episódios), cifrados; sem localização nem leituras brutas. |
+| `/cuidador/<user_id>/resumo?periodo=7d\|15d\|30d\|90d` | GET | `cuidador:ler` | Série de atividade, temperatura corporal e luz do período, já resumida pelo banco (resumos contínuos por hora e por dia), com os alertas por tipo em cada intervalo; cifrada, sem localização nem leituras brutas (`docs/schemas.md`, seção 12). A borda só completa os intervalos sem dado e escolhe a fonte da atividade. |
 | `/dados` | POST | `dados:enviar` | Ingestão de telemetria. |
 | `/eventos` | POST | `eventos:enviar` | Eventos de retorno; vão à análise pela mesma fila das leituras. |
 | `/push/app` | GET (SSE) | `push:receber`, fonte `app` | Canal servidor → app. |

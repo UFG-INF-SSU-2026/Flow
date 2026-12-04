@@ -193,3 +193,129 @@ TODOS = [leituras_em_lote_e_recentes, listar_leituras_mais_recentes_primeiro_com
          episodio_upsert_preserva_encerramento_e_funde_dados, episodios_recentes_incluem_os_abertos_de_qualquer_idade,
          estado_do_dispositivo_upsert_e_leitura_por_device, transacao_e_tudo_ou_nada, contas_e_sessoes,
          podar_historico_apaga_so_o_velho_e_nunca_episodio_aberto, historico_e_ultimas_comunicacoes_do_usuario]
+
+
+# ---- resumo (serie agregada e alertas por bucket) ----------------------------------------------------------------------
+# Os buckets comecam na meia-noite de America/Sao_Paulo (03:00 UTC); BASE e a meia-noite local de 2026-10-19.
+BASE = datetime(2026, 10, 19, 3, 0, 0, tzinfo=timezone.utc)
+SEIS_HORAS, DOZE_HORAS, UM_DIA = 6 * 3600, 12 * 3600, 86400
+
+
+def _h(horas: float) -> datetime:
+    return BASE + timedelta(hours=horas)
+
+
+def _bruta(horas, fonte, tipo_evento, payload, user_id=1):
+    return {"instante_ingestao": _h(horas), "user_id": user_id, "device_id": "d1", "fonte": fonte,
+            "tipo_evento": tipo_evento, "schema_version": 3, "instante_origem": None, "conta_id": None, "payload": payload}
+
+
+def _app(horas, magnitude=None, luminosidade=None, user_id=1):
+    """Telemetria do celular, com o bloco de localizacao que nunca pode sair no resumo."""
+    payload = {"localizacao": {"latitude": -16.6, "longitude": -49.2}}
+    if magnitude is not None:
+        payload["acelerometro"] = {"magnitude": magnitude}
+    if luminosidade is not None:
+        payload["leitura_ambiente"] = {"luminosidade": luminosidade}
+    return _bruta(horas, "app", "telemetria", payload, user_id)
+
+
+def _temperatura(horas, valor, user_id=1):
+    return _bruta(horas, "wokwi", "sinais.leitura", {"temperaturaCorporalC": valor}, user_id)
+
+
+def _imobilidade(horas, valor, user_id=1):
+    return _bruta(horas, "wokwi", "imobilidade.leitura", {"value": valor}, user_id)
+
+
+def _alerta(horas, tipo, user_id=1):
+    return {"instante": _h(horas), "user_id": user_id, "device_id": None, "tipo": tipo, "mensagem": "m", "dados": {},
+            "episodio_id": None, "schema_version": 3}
+
+
+COLUNAS_DA_SERIE = {"instante", "fonte", "temperatura_corporal", "atividade", "luz"}
+
+
+def _medida(contagem, minimo, media, maximo):
+    import pytest
+    return {"contagem": contagem, "min": pytest.approx(minimo), "media": pytest.approx(media), "max": pytest.approx(maximo)}
+
+
+def serie_resume_cada_fonte_no_seu_bucket(repo):
+    repo.gravar_leituras([
+        _app(1, magnitude=12.81, luminosidade=100), _app(2, magnitude=8.81, luminosidade=300),      # atividade = |modulo - 9,81|
+        _temperatura(1, 36.0), _temperatura(2, 38.0), _imobilidade(3, 0.5), _imobilidade(4, 1.5),
+        _app(7, luminosidade=50),                                                                      # so luz, no bucket seguinte
+        _app(1, magnitude=11.81, luminosidade=10, user_id=2)])                                         # de outra pessoa
+    serie = repo.serie_agregada(1, _h(0), _h(24), SEIS_HORAS)
+    assert [(l["instante"], l["fonte"]) for l in serie] == [(_h(0), "app"), (_h(0), "wokwi"), (_h(6), "app")]
+    assert all(set(l) == COLUNAS_DA_SERIE for l in serie)                                              # nunca o payload
+    celular, esp32, depois = serie
+    assert celular["atividade"] == _medida(2, 1.0, 2.0, 3.0) and celular["luz"] == _medida(2, 100, 200, 300)
+    assert celular["temperatura_corporal"] is None
+    assert esp32["temperatura_corporal"] == _medida(2, 36.0, 37.0, 38.0) and esp32["atividade"] == _medida(2, 0.5, 1.0, 1.5)
+    assert esp32["luz"] is None
+    assert depois["luz"] == _medida(1, 50, 50, 50) and depois["atividade"] is None
+
+
+def serie_so_conta_o_valido_e_so_o_intervalo_pedido(repo):
+    repo.gravar_leituras([
+        _imobilidade(1, -1.0), _imobilidade(1, 200.0), _imobilidade(1, "x"), _imobilidade(1, True),   # sentinela, acima, tipo errado
+        _imobilidade(1, 0.0), _imobilidade(1, 160.0), _imobilidade(1, 2.0),                           # 0 e 160 valem
+        _temperatura(1, 25.0), _temperatura(1, 44.0), _temperatura(1, "37"),                          # fora da faixa, texto
+        _temperatura(1, 30.0), _temperatura(1, 43.0), _temperatura(1, 36.5),                          # 30 e 43 valem
+        _bruta(1, "wokwi", "imobilidade.decisao", {"value": 5.0}),                                    # evento que nao entra
+        _bruta(1, "app", "sinais.leitura", {"temperaturaCorporalC": 36.0}),                          # temperatura so do wokwi
+        _app(1, magnitude=200.0, luminosidade=-5), _app(1, luminosidade="abc"),                       # app: tudo invalido, sem linha
+        _bruta(1, "app", "telemetria", {"acelerometro": 5, "leitura_ambiente": []}),
+        _temperatura(-1, 36.0), _temperatura(24, 36.0),                                               # antes do inicio e no fim: fora
+        _temperatura(1, 36.0, user_id=2)])
+    serie = repo.serie_agregada(1, _h(0), _h(24), SEIS_HORAS)
+    assert [(l["instante"], l["fonte"]) for l in serie] == [(_h(0), "wokwi")]
+    assert serie[0]["atividade"] == _medida(3, 0.0, 54.0, 160.0)
+    assert serie[0]["temperatura_corporal"] == _medida(3, 30.0, 36.5, 43.0) and serie[0]["luz"] is None
+
+
+def serie_sem_leitura_do_usuario_e_vazia(repo):
+    assert repo.serie_agregada(1, _h(0), _h(24), SEIS_HORAS) == []
+    repo.gravar_leituras([_app(1, magnitude=11.0, luminosidade=5, user_id=2)])
+    assert repo.serie_agregada(1, _h(0), _h(24), SEIS_HORAS) == []
+
+
+def serie_de_um_dia_segue_o_dia_de_sao_paulo(repo):
+    """23:59:59 local ainda e o dia anterior; a meia-noite local abre o dia (03:00 UTC, nao 00:00 UTC)."""
+    repo.gravar_leituras([_app(-1 / 3600, luminosidade=1), _app(0, luminosidade=2), _app(23.99, luminosidade=4), _app(24, luminosidade=8)])
+    por_dia = repo.serie_agregada(1, _h(-24), _h(48), UM_DIA)
+    assert [(l["instante"], l["luz"]["contagem"]) for l in por_dia] == [(_h(-24), 1), (_h(0), 2), (_h(24), 1)]
+    assert por_dia[1]["luz"]["media"] == 3.0
+    por_meio_dia = repo.serie_agregada(1, _h(-24), _h(48), DOZE_HORAS)
+    assert [l["instante"] for l in por_meio_dia] == [_h(-12), _h(0), _h(12), _h(24)]
+
+
+def alertas_sao_contados_por_bucket_e_tipo_sem_limite(repo):
+    for horas, tipo, n in ((1, "alerta_luz_inadequada", 2), (1, "alerta_temperatura_corporal_alta", 2), (2, "alerta_imobilidade", 1),
+                           (6, "alerta_luz_inadequada", 1), (13, "alerta_luz_inadequada", 200)):
+        for _ in range(n):
+            repo.gravar_alerta(_alerta(horas, tipo))
+    for alerta in (_alerta(1, "alerta_luz_inadequada", user_id=2), _alerta(-1, "alerta_luz_inadequada"),
+                   _alerta(24, "alerta_luz_inadequada")):     # outra pessoa, antes, no fim
+        repo.gravar_alerta(alerta)
+    contagem = repo.contar_alertas(1, _h(0), _h(24), SEIS_HORAS)
+    assert [(c["instante"], c["tipo"], c["contagem"]) for c in contagem] == [
+        (_h(0), "alerta_imobilidade", 1), (_h(0), "alerta_luz_inadequada", 2), (_h(0), "alerta_temperatura_corporal_alta", 2),
+        (_h(6), "alerta_luz_inadequada", 1), (_h(12), "alerta_luz_inadequada", 200)]                                        # 200 num bucket so: acima do limite do historico (150)
+    assert all(set(c) == {"instante", "tipo", "contagem"} for c in contagem)
+    por_dia = repo.contar_alertas(1, _h(0), _h(24), UM_DIA)
+    assert [(c["instante"], c["tipo"], c["contagem"]) for c in por_dia] == [
+        (_h(0), "alerta_imobilidade", 1), (_h(0), "alerta_luz_inadequada", 203), (_h(0), "alerta_temperatura_corporal_alta", 2)]
+
+
+def alertas_sem_ocorrencia_devolvem_lista_vazia(repo):
+    assert repo.contar_alertas(1, _h(0), _h(24), SEIS_HORAS) == []
+    repo.gravar_alerta(_alerta(1, "alerta_luz_inadequada", user_id=2))
+    assert repo.contar_alertas(1, _h(0), _h(24), SEIS_HORAS) == []
+
+
+RESUMO = [serie_resume_cada_fonte_no_seu_bucket, serie_so_conta_o_valido_e_so_o_intervalo_pedido,
+          serie_sem_leitura_do_usuario_e_vazia, serie_de_um_dia_segue_o_dia_de_sao_paulo,
+          alertas_sao_contados_por_bucket_e_tipo_sem_limite, alertas_sem_ocorrencia_devolvem_lista_vazia]

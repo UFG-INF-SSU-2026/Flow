@@ -1,10 +1,12 @@
-"""Rotas do cuidador: estado e historico so dos user_ids do token, cifrados, sem localizacao; banco fora da 503."""
-from datetime import timedelta
+"""Rotas do cuidador: estado, historico e resumo so dos user_ids do token, cifrados, sem localizacao; banco fora da 503."""
+import json
+from datetime import datetime, timedelta
 
 import pytest
 
-from borda import auth, tempo
+from borda import auth, const as const_borda, tempo
 from flow_db import repositorios
+from flow_db.repo import grade_de_buckets, inicio_do_bucket
 
 
 @pytest.fixture
@@ -63,3 +65,181 @@ def test_banco_fora_da_503(cli, cuidador, monkeypatch):
         raise ConnectionError("banco fora")
     monkeypatch.setattr(repositorios, "repo", quebrado)
     assert cli.get("/cuidador/1/estado", cuidador).status_code == 503
+
+
+# ---------------------------------------------------------------- resumo
+PERIODOS = const_borda.PERIODOS_RESUMO_CUIDADOR
+CHAVES_DO_PONTO = {"instante", "atividade", "temperaturaCorporal", "luz", "alertas"}
+CHAVES_DA_MEDIDA = {"min", "media", "max"}
+
+
+def _grade(periodo: str) -> list[datetime]:
+    """Os buckets que a resposta tem de trazer para o relogio atual (o periodo acaba no fim do bucket em curso)."""
+    bucket_s, dias = PERIODOS[periodo]["bucket_s"], PERIODOS[periodo]["dias"]
+    fim = inicio_do_bucket(tempo.agora_utc(), bucket_s) + timedelta(seconds=bucket_s)
+    return grade_de_buckets(fim - timedelta(days=dias), fim, bucket_s)
+
+
+def _leitura(instante, fonte, tipo_evento, payload, user_id=1):
+    return {"instante_ingestao": instante, "user_id": user_id, "device_id": "cel1" if fonte == "app" else "bridge-dev",
+            "fonte": fonte, "tipo_evento": tipo_evento, "schema_version": 3, "instante_origem": None, "conta_id": None,
+            "payload": payload}
+
+
+def _do_celular(instante, user_id=1, magnitude=12.81, luminosidade=120.0):
+    return _leitura(instante, "app", "telemetria", {"acelerometro": {"magnitude": magnitude},
+                                                    "leitura_ambiente": {"luminosidade": luminosidade},
+                                                    "localizacao": {"latitude": -16.6, "longitude": -49.2}}, user_id)
+
+
+def _do_esp32(instante, temperatura=36.5, atividade=1.5, user_id=1):
+    return [_leitura(instante, "wokwi", "sinais.leitura", {"temperaturaCorporalC": temperatura}, user_id),
+            _leitura(instante, "wokwi", "imobilidade.leitura", {"value": atividade}, user_id)]
+
+
+def _alerta(instante, tipo, user_id=1):
+    return {"instante": instante, "user_id": user_id, "device_id": None, "tipo": tipo, "mensagem": "m", "dados": {},
+            "episodio_id": None, "schema_version": 3}
+
+
+def _resumo(cli, token, periodo="7d", usuario=1):
+    r = cli.get(f"/cuidador/{usuario}/resumo?periodo={periodo}", token)
+    assert r.status_code == 200
+    return cli.corpo(r)
+
+
+def test_resumo_de_7_dias_completo_com_atividade_do_celular(cli, cuidador, banco, relogio):
+    grade = _grade("7d")
+    banco.gravar_leituras([l for b in grade for l in [_do_celular(b), *_do_esp32(b)]])
+    r = _resumo(cli, cuidador)
+    assert (r["schemaVersion"], r["userId"], r["periodo"], r["bucketSegundos"]) == (1, 1, "7d", 21600)
+    assert r["geradoEm"] == tempo.agora_utc().isoformat() and r["atividadeFonte"] == "app"
+    assert [p["instante"] for p in r["pontos"]] == [b.isoformat() for b in grade] and len(r["pontos"]) == 28
+    assert (r["inicio"], r["fim"]) == (grade[0].isoformat(), (grade[-1] + timedelta(hours=6)).isoformat())
+    for p in r["pontos"]:
+        assert set(p) == CHAVES_DO_PONTO and p["alertas"] == {}
+        assert all(set(p[m]) == CHAVES_DA_MEDIDA for m in ("atividade", "temperaturaCorporal", "luz"))
+        assert p["atividade"]["media"] == pytest.approx(3.0)             # a do celular (|12,81 - 9,81|), nao a do ESP32 (1,5)
+        assert p["temperaturaCorporal"]["media"] == 36.5 and p["luz"]["media"] == 120.0
+
+
+def test_resumo_de_15_dias_com_buracos_traz_todos_os_buckets_com_nulos(cli, cuidador, banco, relogio):
+    grade = _grade("15d")
+    sem_dado = set(grade[10:13])
+    banco.gravar_leituras([_do_celular(b) for b in grade if b not in sem_dado])
+    r = _resumo(cli, cuidador, "15d")
+    assert r["bucketSegundos"] == 43200 and len(r["pontos"]) == 30
+    for b, p in zip(grade, r["pontos"]):
+        assert p["instante"] == b.isoformat()
+        assert (p["atividade"] is None and p["luz"] is None) == (b in sem_dado) and p["temperaturaCorporal"] is None
+
+
+def test_resumo_de_90_dias_sem_nenhum_dado(cli, cuidador, relogio):
+    r = _resumo(cli, cuidador, "90d")
+    assert r["bucketSegundos"] == 86400 and len(r["pontos"]) == 90 and r["atividadeFonte"] is None
+    assert all(p["atividade"] is None and p["temperaturaCorporal"] is None and p["luz"] is None and p["alertas"] == {}
+               for p in r["pontos"])
+
+
+@pytest.mark.parametrize("periodo, pontos", [("30d", 30), ("90d", 90)])
+def test_resumo_de_um_dia_por_ponto_segue_o_dia_de_sao_paulo(cli, cuidador, banco, relogio, periodo, pontos):
+    grade = _grade(periodo)
+    banco.gravar_leituras([_do_celular(grade[-1])])
+    r = _resumo(cli, cuidador, periodo)
+    assert len(r["pontos"]) == pontos and grade[-1].isoformat().endswith("03:00:00+00:00")
+    assert [p["instante"] for p in r["pontos"]] == [b.isoformat() for b in grade]
+    assert r["pontos"][-1]["luz"]["media"] == 120.0 and r["pontos"][-2]["luz"] is None
+
+
+def test_resumo_so_com_dados_do_esp32(cli, cuidador, banco, relogio):
+    grade = _grade("7d")
+    banco.gravar_leituras([l for b in grade for l in _do_esp32(b)])
+    r = _resumo(cli, cuidador)
+    assert r["atividadeFonte"] == "wokwi"
+    assert all(p["luz"] is None and p["atividade"]["media"] == 1.5 and p["temperaturaCorporal"]["media"] == 36.5
+               for p in r["pontos"])
+
+
+def test_resumo_celular_so_com_luz_nao_toma_o_lugar_da_atividade_do_esp32(cli, cuidador, banco, relogio):
+    b = _grade("7d")[5]
+    banco.gravar_leituras([_leitura(b, "app", "telemetria", {"leitura_ambiente": {"luminosidade": 80.0}}), *_do_esp32(b)])
+    r = _resumo(cli, cuidador)
+    assert r["atividadeFonte"] == "wokwi" and r["pontos"][5]["atividade"]["media"] == 1.5 and r["pontos"][5]["luz"]["media"] == 80.0
+
+
+def test_resumo_alertas_no_mesmo_bucket_da_serie(cli, cuidador, banco, relogio):
+    grade = _grade("7d")
+    banco.gravar_leituras([_do_celular(grade[3])])
+    for minutos, tipo in ((10, "alerta_temperatura_corporal_alta"), (20, "alerta_temperatura_corporal_alta"), (30, "alerta_imobilidade")):
+        banco.gravar_alerta(_alerta(grade[3] + timedelta(minutes=minutos), tipo))
+    banco.gravar_alerta(_alerta(grade[4], "alerta_luz_inadequada"))                    # primeiro instante do bucket seguinte
+    banco.gravar_alerta(_alerta(grade[3], "alerta_luz_inadequada", user_id=2))         # de outra pessoa
+    r = _resumo(cli, cuidador)
+    assert r["pontos"][3]["alertas"] == {"alerta_temperatura_corporal_alta": 2, "alerta_imobilidade": 1}
+    assert r["pontos"][4]["alertas"] == {"alerta_luz_inadequada": 1}
+    assert all(p["alertas"] == {} for i, p in enumerate(r["pontos"]) if i not in (3, 4))
+
+
+def test_resumo_conta_mais_alertas_que_o_limite_do_historico(cli, cuidador, banco, relogio):
+    b = _grade("90d")[40]
+    for _ in range(const_borda.HISTORICO_CUIDADOR_MAX + 10):
+        banco.gravar_alerta(_alerta(b + timedelta(hours=2), "alerta_luz_inadequada"))
+    assert _resumo(cli, cuidador, "90d")["pontos"][40]["alertas"] == {"alerta_luz_inadequada": const_borda.HISTORICO_CUIDADOR_MAX + 10}
+
+
+def test_resumo_so_devolve_a_pessoa_do_token(cli, cuidador, banco, relogio):
+    b = _grade("7d")[0]
+    banco.gravar_leituras([_do_celular(b, luminosidade=100.0), _do_celular(b, user_id=2, luminosidade=999.0)])
+    banco.gravar_alerta(_alerta(b, "alerta_luz_inadequada", user_id=2))
+    r = _resumo(cli, cuidador)
+    assert r["userId"] == 1 and r["pontos"][0]["luz"]["max"] == 100.0 and r["pontos"][0]["alertas"] == {}
+    recusa = cli.get("/cuidador/2/resumo?periodo=7d", cuidador)
+    assert recusa.status_code == 403 and recusa.get_json()["codigo"] == "fora_de_escopo"
+    assert "999" not in recusa.get_data(as_text=True)
+
+
+def test_resumo_nunca_traz_localizacao_nem_leitura_bruta(cli, cuidador, banco, relogio):
+    b = _grade("7d")[0]
+    banco.gravar_leituras([_do_celular(b), *_do_esp32(b)])
+    r = cli.get("/cuidador/1/resumo?periodo=7d", cuidador)
+    texto = json.dumps(cli.corpo(r)) + r.get_data(as_text=True)
+    for proibido in ("localizacao", "latitude", "longitude", "payload", "deviceId", "device_id", "cel1", "bridge-dev"):
+        assert proibido not in texto
+
+
+def test_resumo_sem_token_e_papel_errado(cli, tokens, relogio):
+    assert cli.get("/cuidador/1/resumo?periodo=7d", None).status_code == 401
+    assert cli.get("/cuidador/1/resumo?periodo=7d", tokens["invalido"]).status_code == 401
+    for papel in ("idoso", "dispositivo", "admin"):
+        assert cli.get("/cuidador/1/resumo?periodo=7d", tokens[papel]).status_code == 403
+
+
+@pytest.mark.parametrize("consulta", ["", "?periodo=", "?periodo=1d", "?periodo=7D", "?periodo=7", "?periodo=7d,15d", "?periodo=all",
+                                      "?outro=7d", "?periodo=%27%3B--"])
+def test_resumo_com_periodo_invalido_ou_ausente_e_400(cli, cuidador, consulta):
+    r = cli.get(f"/cuidador/1/resumo{consulta}", cuidador)
+    assert r.status_code == 400 and r.get_json()["status"] == "erro"
+    assert "7d, 15d, 30d, 90d" in r.get_json()["mensagem"]
+
+
+def test_resumo_periodo_invalido_nao_chega_ao_banco(cli, cuidador, monkeypatch):
+    def quebrado():
+        raise AssertionError("tocou no banco")
+    monkeypatch.setattr(repositorios, "repo", quebrado)
+    assert cli.get("/cuidador/1/resumo?periodo=1d", cuidador).status_code == 400
+
+
+def test_resumo_com_banco_fora_da_503_curto(cli, cuidador, monkeypatch, capsys):
+    def quebrado():
+        raise ConnectionError("senha=segredo-do-banco")
+    monkeypatch.setattr(repositorios, "repo", quebrado)
+    r = cli.get("/cuidador/1/resumo?periodo=30d", cuidador)
+    assert r.status_code == 503 and r.get_json() == {"status": "erro", "mensagem": "banco indisponivel"}
+    assert "segredo-do-banco" not in capsys.readouterr().out
+
+
+def test_resumo_sem_leitura_de_saude_no_log(cli, cuidador, banco, relogio, capsys):
+    banco.gravar_leituras([_do_celular(_grade("7d")[0], magnitude=14.321, luminosidade=777.5), *_do_esp32(_grade("7d")[0], 39.123)])
+    _resumo(cli, cuidador)
+    saida = capsys.readouterr()
+    assert not any(v in saida.out + saida.err for v in ("14.321", "777.5", "39.123"))

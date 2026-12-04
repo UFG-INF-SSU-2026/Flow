@@ -451,9 +451,9 @@ A emissão é registrada no log da borda (serial, conta, `device_id` e fim da va
 
 ---
 
-## 12. Cuidador: estado e histórico (saída do servidor)
+## 12. Cuidador: estado, histórico e resumo (saída do servidor)
 
-`GET /cuidador/<user_id>/estado` e `GET /cuidador/<user_id>/historico` · resposta em envelope · sem schema de pedido (não há corpo)
+`GET /cuidador/<user_id>/estado`, `GET /cuidador/<user_id>/historico` e `GET /cuidador/<user_id>/resumo?periodo=...` · resposta em envelope · sem schema de pedido (não há corpo)
 
 Exigem token de `cuidador` (permissão `cuidador:ler`) com certificado de cliente, e o `user_id` precisa estar nos
 `user_ids` do token (senão `403` com `codigo: fora_de_escopo`). Banco fora: `503`. Datas em ISO 8601 com fuso.
@@ -469,4 +469,34 @@ Exigem token de `cuidador` (permissão `cuidador:ler`) com certificado de client
 
 O histórico alcança `RETENCAO_HISTORICO_DIAS` (90) e traz até `HISTORICO_CUIDADOR_MAX` itens de cada lista, mais
 recentes primeiro. Localização e leituras brutas nunca saem nestas rotas.
+
+### Resumo (`/resumo`)
+
+`periodo` é obrigatório e vem de uma lista fechada (`PERIODOS_RESUMO_CUIDADOR`); qualquer outro valor, ou a falta dele,
+dá `400`. A série sai dos resumos contínuos do banco (`docs/banco.md`); o servidor só completa os intervalos sem dado,
+escolhe a fonte da atividade e junta as medidas das fontes de um intervalo.
+
+| `periodo` | Origem | Intervalo (`bucketSegundos`) | Pontos |
+| --- | --- | --- | --- |
+| `7d` | resumo por hora | 6 h (21600) | 28 |
+| `15d` | resumo por hora | 12 h (43200) | 30 |
+| `30d` | resumo por dia | 1 dia (86400) | 30 |
+| `90d` | resumo por dia | 1 dia (86400) | 90 |
+
+| Campo | Conteúdo |
+| --- | --- |
+| `schemaVersion`, `userId`, `geradoEm` | como nas outras rotas |
+| `periodo`, `bucketSegundos` | o pedido e o tamanho do intervalo |
+| `inicio`, `fim` | o primeiro intervalo começa em `inicio`; `fim` é exclusivo e fecha o intervalo em curso |
+| `atividadeFonte` | `"app"`, `"wokwi"` ou `null`: a fonte de **todas** as atividades do período (o celular, se ele mediu atividade; senão o ESP32). As duas medem de um jeito e nunca se misturam |
+| `pontos` | um por intervalo, **todos presentes**, em ordem crescente |
+
+Cada ponto: `instante` (início do intervalo), `atividade` (aceleração dinâmica, m/s²), `temperaturaCorporal` (°C) e `luz`
+(lux), cada uma `{min, media, max}` ou `null` se não houve amostra válida no intervalo, e `alertas`, um objeto
+`{tipo: quantidade}` (vazio sem alertas), contado no mesmo intervalo da série.
+
+Os intervalos começam na meia-noite de `America/Sao_Paulo` (03:00 UTC) e seguem em múltiplos do tamanho (6 h: 03:00,
+09:00, 15:00, 21:00 UTC). A média de um intervalo com duas fontes pesa pela contagem de amostras. Os resumos têm defasagem
+(`docs/banco.md`): o intervalo mais recente pode vir incompleto, e nos períodos de 30 e 90 dias o dia em curso só aparece
+depois de terminar.
 
