@@ -15,6 +15,11 @@
       "rota": "POST /dados",
       "secao": "1"
     },
+    "wokwi-sinais": {
+      "versao_const": "SCHEMA_VERSION_WOKWI",
+      "rota": "POST /dados",
+      "secao": "1.1"
+    },
     "wokwi-eventos-retorno": {
       "versao_const": "SCHEMA_VERSION_WOKWI",
       "rota": "POST /eventos",
@@ -66,6 +71,11 @@
       "secao": null
     },
     "alerta-imobilidade": {
+      "versao_const": null,
+      "rota": "tabela alertas",
+      "secao": null
+    },
+    "alerta-sinais": {
       "versao_const": null,
       "rota": "tabela alertas",
       "secao": null

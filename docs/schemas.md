@@ -12,6 +12,7 @@ Cada schema evolui de forma independente: a versão atual de cada um fica na tab
 | Seção | Schema | Versão atual (`schemaVersion`) |
 | --- | --- | --- |
 | 1 | Wokwi → servidor: telemetria | 3 |
+| 1.1 | Wokwi → servidor: sinais vitais | 3 |
 | 2 | Wokwi → servidor: eventos de retorno | 3 |
 | 3 | Servidor → firmware: push entregue por SSE (mensagem da seção 6) | 3 |
 | 4 | App Android → servidor: telemetria | 3 |
@@ -76,6 +77,36 @@ Versões 1 e 2 não trazem `valueMax`: a leitura entra na regra de queda com o p
 | --- | --- |
 | v1 → v2 | `schemaVersion` adicionado (se ausente, o servidor assume `1`). |
 | v2 → v3 | Novo campo opcional `valueMax` em `imobilidade.leitura`. Teto plausível de `value`/`valueMax` passa de `30` para **`160` m/s²** (MPU6050 em ±8 g); sentinela `LEITURA_FORA_DE_FAIXA` passa de `> 30` para `> 160`. `sequence` passa a compartilhar o contador com os eventos da seção 2 (lacunas são normais). `user_id`/`source` acrescentados pelo bridge passam a ser conferidos contra o token; `user_id` vem do login do bridge. |
+
+---
+
+## 1.1 Wokwi (ESP32 + sensor de temperatura) → servidor: sinais vitais
+
+`POST /dados` · **Versão atual: 3** (a versão é a da fonte `wokwi`, a mesma da seção 1)
+
+Contrato `wokwi-sinais`. O evento `sinais.leitura` leva a temperatura corporal do idoso. Não tem `value`, `unit` nem `state`: a unidade está no nome do campo e não há estado a relatar. Leitura inválida do sensor não é enviada.
+
+| Campo | Tipo | Regra |
+| --- | --- | --- |
+| `schemaVersion` | inteiro | versão atual deste schema (se ausente, servidor assume `1`) |
+| `eventType` | string | `sinais.leitura` |
+| `deviceId` | string | obrigatório |
+| `entityId` | string | obrigatório |
+| `eventTimeMs` | inteiro | ms desde o boot (`millis()`) |
+| `sequence` | inteiro | o mesmo contador global do firmware da seção 1 (lacunas são normais); a análise deduplica os sinais por `(user_id, deviceId)`, à parte da imobilidade: `<=` último visto = duplicado |
+| `temperaturaCorporalC` | número | obrigatório. Temperatura **corporal** em graus Celsius, com uma casa decimal. Faixa plausível `30,0..43,0`; fora dela o evento é descartado como inválido |
+
+> `user_id` e `source` são incluídos pelo firmware antes de cifrar e conferidos contra o token, como na seção 1.
+
+**Regra de alerta.** A temperatura corporal **≥ 37,8 °C** está fora do limiar. Duas leituras consecutivas fora do limiar geram **um** alerta (`alerta_temperatura_corporal_alta`, gravado em `alertas`); enquanto a condição durar, nenhum alerta novo. Duas leituras consecutivas normais rearmam a regra. O alerta é consultado pelo cuidador no estado e no histórico (seção 12); não há notificação ativa. O limiar é um valor inicial, sem validação clínica. Os sinais não alimentam a regra de imobilidade, o resumo de estado nem a regra de queda.
+
+O contrato do alerta (`alerta-sinais`) fica em `SensorServer/schemas/` e, como os demais alertas, não tem seção: leva `tipo`, `deviceId`, `eventTimeMs`, `sequence`, `temperaturaCorporalC`, `limiarC` e `mensagem` (sem número).
+
+### Backlog de mudanças
+
+| Versão | Mudança |
+| --- | --- |
+| v3 | Contrato criado, com o evento `sinais.leitura` e o campo `temperaturaCorporalC`; sem mudança de versão da fonte. |
 
 ---
 
