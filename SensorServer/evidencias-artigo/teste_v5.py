@@ -20,7 +20,7 @@ from pathlib import Path
 
 import requests
 
-import v_comum as c
+import SensorServer.evidencias.v_comum as c
 
 DEVICE_CUIDADOR = "script-v5-cuidador"
 DEVICE_IDOSO = "script-v5-idoso"
