@@ -14,6 +14,12 @@
   Leitura baseada no exemplo oficial do Wokwi (Koepel, 2021)
   Wire.begin() sem pinos → usa padrão ESP32: SDA=GPIO21, SCL=GPIO22
 
+  Sinais vitais e ambiente (sinais.leitura, a cada SINAIS_MS, independente da máquina de imobilidade):
+    - temperatura corporal: NTC (wokwi-ntc-temperature-sensor) no D35;
+    - luz: fotorresistor LDR (wokwi-photoresistor-sensor) no D34;
+    - batimento cardíaco: SIMULADO em software, dentro de limites fixos (o Wokwi não tem sensor de pulso simulado; os dados da
+      pulseira do idoso são mockados, como previsto no README).
+
   Comunicação: somente HTTPS (TLS 1.2+) com a API do bridge, pelo WiFi (transporte_wifi.h). O firmware é dono do protocolo:
   faz o próprio login (sessao.h), gera a chave e pede o certificado de cliente (mTLS), cifra cada mensagem (envelope.h) e recebe
   o push do servidor por SSE (push.h). O bridge só repassa. A Serial serve só a mensagens de diagnóstico para quem olha o
@@ -25,6 +31,8 @@
   - Ciclo de leitura/decisão a 1x/s, controlado por millis() (não-bloqueante); botões são lidos a cada volta do loop.
   - No simulador, repouso = todos os sliders zerados = magnitude ~0 m/s².
     Em hardware real, o eixo Z leria ~9.8 m/s² (gravidade).
+  - Sinais vitais: o ADC do ESP32 real é não linear e ruidoso (aqui, média de ADC_AMOSTRAS leituras); o batimento é aleatório
+    limitado, não uma medição. Nenhum valor de sinal vital vai para a Serial (dado de saúde, como no servidor).
 */
 
 #include <Wire.h>
@@ -44,6 +52,11 @@ const int MPU_ADDR = 0x68;
 #define PIN_LED_SUSPEITA  27
 #define PIN_LED_ALERTA    14
 #define PIN_BUZZER        13   // buzzer (wokwi-buzzer): terminal 1 -> GND, terminal 2 -> D13
+
+// Sensores ANALOGICOS, em pinos do ADC1 (GPIO 32 a 39). O ADC2 (GPIO 0, 2, 4, 12 a 15 e 25 a 27) nao le com o Wi-Fi ligado, e o
+// firmware usa o Wi-Fi o tempo todo. Alimentados pelo 3V3 (o ADC do ESP32 le no maximo 3,3 V).
+#define PIN_LDR           34   // fotorresistor (wokwi-photoresistor-sensor): AO -> D34; DO sem uso
+#define PIN_NTC           35   // termistor (wokwi-ntc-temperature-sensor): OUT -> D35
 
 const char* DEVICE_ID = "esp32-decisao-imobilidade-01";
 const char* ENTITY_ID = "idoso-simulado-01";
@@ -80,6 +93,30 @@ const float LIMIAR_ALTO  = 5.0;
 const unsigned long T_PERSISTENCIA_MS = 5000;
 const unsigned long T_CONFIRMACAO_MS  = 8000;
 const unsigned long DEBOUNCE_MS       = 50;
+
+// ---- Sinais vitais e ambiente (docs/schemas.md, secao 1.1; docs/wokwi.md) ----
+const int           ADC_FUNDO_ESCALA = 4095;   // 12 bits (padrao do ESP32; o setup() fixa a resolucao); no Wokwi, 3,3 V = 4095
+const int           ADC_AMOSTRAS     = 8;      // leituras seguidas por medida: a media reduz o ruido
+const unsigned long SINAIS_MS        = 3000;   // intervalo entre sinais.leitura (a analise confirma o alerta com 2 leituras seguidas)
+
+// NTC (10 kohm + 10 kohm fixos). BETA igual ao atributo "beta" do diagram.json.
+const float NTC_BETA = 3950.0;
+// Faixa plausivel da temperatura corporal: a MESMA da analise (SensorServer/analise/const.py, TEMPERATURA_CORPORAL_MIN_C e _MAX_C).
+// Fora dela nao ha leitura valida e nada e enviado (docs/schemas.md, secao 1.1). O NTC solto do corpo (ex.: 24 C) cai aqui.
+const float TEMP_CORPORAL_MIN_C = 30.0;
+const float TEMP_CORPORAL_MAX_C = 43.0;
+
+// LDR em serie com 10 kohm fixos. GAMMA e RL10 (kohm) iguais aos atributos "gamma" e "rl10" do diagram.json.
+const float LDR_GAMMA     = 0.7;
+const float LDR_RL10_KOHM = 50.0;
+const float LUX_TETO      = 100000.0;      // teto do sensor (luz direta do sol); acima disso o valor satura aqui
+
+// Batimento SIMULADO (o Wokwi nao tem sensor de pulso simulado; a pulseira do idoso e mockada, README, "Fase de crescimento"):
+// passeio aleatorio de ate +-BPM_PASSO por amostra, sempre entre BPM_MIN e BPM_MAX (faixa de repouso de um adulto).
+const int BPM_MIN     = 60;
+const int BPM_MAX     = 100;
+const int BPM_INICIAL = 72;
+const int BPM_PASSO   = 2;
 
 // ---- Estado ----
 enum EstadoSistema { NORMAL, AGUARDANDO_CONFIRMACAO, ALERTA_CONFIRMADO };
@@ -126,6 +163,11 @@ char buzzerMsgId[40] = "";
 // ---- Pico de aceleracao entre ciclos (valueMax) ----
 unsigned long tUltimaAmostra = 0;
 float magMaxCiclo = 0.0;
+
+// ---- Sinais vitais e ambiente ----
+unsigned long tUltimoSinais = 0;
+bool sinaisSuspensos = false;          // temperatura sem leitura valida: so serve para a mensagem da Serial sair UMA vez por mudanca
+int bpmAtual = BPM_INICIAL;
 
 // ---- Debounce ----
 int lastRawConfirm = HIGH, stableConfirm = HIGH;
@@ -187,6 +229,81 @@ void emitirEventoRetorno(const char* eventType, const char* estadoTexto, const c
     "\"sequence\":%lu,\"messageId\":\"%s\",\"state\":\"%s\",\"user_id\":%ld,\"source\":\"wokwi\"}", SCHEMA_VERSION, eventType,
     DEVICE_ID, ENTITY_ID, (unsigned long)millis(), (unsigned long)sequence, messageId, estadoTexto, sessaoUserId());
   enviarLinha(buf, true);
+}
+
+// ---- Sinais vitais e ambiente: leitura e conversao dos sensores ----
+// Media de ADC_AMOSTRAS leituras do ADC, arredondada.
+int lerAdc(int pino) {
+  long soma = 0;
+  for (int i = 0; i < ADC_AMOSTRAS; i++) soma += analogRead(pino);
+  return (int)((soma + ADC_AMOSTRAS / 2) / ADC_AMOSTRAS);
+}
+
+// Leitura do NTC -> graus Celsius, com UMA casa decimal (como pede o contrato). Formula da documentacao do Wokwi
+// (wokwi-ntc-temperature-sensor) com ADC_FUNDO_ESCALA no lugar de 1023. false = sem leitura valida: pino em 0 V ou em 3,3 V (sensor solto
+// ou saturado) ou fora da faixa corporal. Nada e escrito em `celsius` nesse caso.
+bool ntcParaCelsius(int adc, float& celsius) {
+  if (adc <= 0 || adc >= ADC_FUNDO_ESCALA) return false;
+  float c = 1.0 / (log(1.0 / ((float)ADC_FUNDO_ESCALA / adc - 1.0)) / NTC_BETA + 1.0 / 298.15) - 273.15;
+  c = roundf(c * 10.0f) / 10.0f;
+  if (!(c >= TEMP_CORPORAL_MIN_C && c <= TEMP_CORPORAL_MAX_C)) return false;   // a negacao tambem barra NaN
+  celsius = c;
+  return true;
+}
+
+// Leitura do LDR -> lux. Formula da documentacao do Wokwi (wokwi-photoresistor-sensor): o LDR esta em serie com 10 kohm e o AO fica
+// entre os dois. 0 V = mais claro do que o sensor mede (satura em LUX_TETO); 3,3 V = escuro total (0 lux).
+float ldrParaLux(int adc) {
+  if (adc <= 0) return LUX_TETO;
+  if (adc >= ADC_FUNDO_ESCALA) return 0.0;
+  float resistencia = 10000.0 * adc / (ADC_FUNDO_ESCALA - adc);           // ohms
+  float lux = pow(LDR_RL10_KOHM * 1000.0 * pow(10.0, LDR_GAMMA) / resistencia, 1.0 / LDR_GAMMA);
+  if (!(lux >= 0.0)) return 0.0;
+  return lux > LUX_TETO ? LUX_TETO : lux;
+}
+
+// Proximo batimento simulado (bpm). Chamado uma vez por sinais.leitura.
+int batimentoSimulado() {
+  bpmAtual += (int)random(-BPM_PASSO, BPM_PASSO + 1);                     // o limite superior de random() e exclusivo
+  if (bpmAtual < BPM_MIN) bpmAtual = BPM_MIN;
+  if (bpmAtual > BPM_MAX) bpmAtual = BPM_MAX;
+  return bpmAtual;
+}
+
+// sinais.leitura (docs/schemas.md, secao 1.1): vai a POST /dados como a telemetria. `temperaturaCorporalC` e o que o servidor exige
+// e usa; `batimentoBpm` e `luminosidadeLux` sao campos ADICIONAIS (a borda tolera campos desconhecidos e os grava no payload; a
+// analise ainda nao os usa). Sem value, unit nem state, como o contrato.
+void emitirSinais(float temperaturaC, int bpm, float lux) {
+  sequence++;
+  char buf[384];
+  int n = snprintf(buf, sizeof(buf),
+    "{\"schemaVersion\":%d,\"eventType\":\"sinais.leitura\",\"deviceId\":\"%s\",\"entityId\":\"%s\",\"eventTimeMs\":%lu,"
+    "\"sequence\":%lu,\"temperaturaCorporalC\":%.1f,\"batimentoBpm\":%d,\"luminosidadeLux\":%.2f,"
+    "\"user_id\":%ld,\"source\":\"wokwi\"}", SCHEMA_VERSION, DEVICE_ID, ENTITY_ID, (unsigned long)millis(),
+    (unsigned long)sequence, temperaturaC, bpm, lux, sessaoUserId());
+  if (n > 0 && (size_t)n < sizeof(buf)) enviarLinha(buf);                 // truncado = JSON quebrado: nao envia
+}
+
+// Chamado a cada volta do loop. A cada SINAIS_MS (e so com sessao) le os sensores e envia. Sem temperatura valida nao envia nada
+// (o contrato a exige), mas a imobilidade segue normal. A Serial so diz QUE ha ou nao leitura valida, nunca o valor.
+void servirSinais() {
+  unsigned long agora = millis();
+  if (agora - tUltimoSinais < SINAIS_MS) return;
+  if (!sessaoOnline()) return;                                            // sem sessao nada sai: nao gasta o intervalo
+  tUltimoSinais = agora;
+  float temperaturaC = 0.0;
+  if (!ntcParaCelsius(lerAdc(PIN_NTC), temperaturaC)) {
+    if (!sinaisSuspensos) {
+      sinaisSuspensos = true;
+      Serial.println("sinais vitais suspensos: NTC sem leitura valida (solto ou fora da faixa corporal)");
+    }
+    return;
+  }
+  if (sinaisSuspensos) {
+    sinaisSuspensos = false;
+    Serial.println("sinais vitais retomados: NTC com leitura valida");
+  }
+  emitirSinais(temperaturaC, batimentoSimulado(), ldrParaLux(lerAdc(PIN_LDR)));
 }
 
 void desligarBuzzer() {
@@ -267,6 +384,9 @@ void setup() {
   pinMode(PIN_LED_ALERTA,   OUTPUT);
   pinMode(PIN_BUZZER,       OUTPUT);
   noTone(PIN_BUZZER);
+  analogReadResolution(12);                                // ADC_FUNDO_ESCALA = 4095
+  pinMode(PIN_LDR, INPUT);
+  pinMode(PIN_NTC, INPUT);
 
   digitalWrite(PIN_LED_SUSPEITA, LOW);
   digitalWrite(PIN_LED_ALERTA,   LOW);
@@ -336,6 +456,7 @@ void loop() {
   // --- Marco 3: rede (sessao e push do servidor) e buzzer, a cada volta do loop ---
   servirRede();
   atenderBuzzer();
+  servirSinais();                                          // temperatura, luz e batimento, no proprio ritmo (SINAIS_MS)
 
   // --- Marco 3: amostragem rapida do MPU para capturar o PICO entre ciclos (valueMax) ---
   unsigned long agora = millis();

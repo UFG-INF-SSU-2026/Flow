@@ -95,6 +95,8 @@ certificado, nada é enviado às rotas protegidas; sem o horário certo, nada é
 | LED amarelo "Suspeita" | D27 | A máquina local de imobilidade fora do normal |
 | LED vermelho "Alerta" | D14 | O servidor pediu a confirmação |
 | Buzzer | D13 | Toca enquanto o pedido de confirmação está aberto |
+| Fotorresistor LDR (`sensorLuz`) | AO → D34, VCC → 3V3, GND | Luz do ambiente, em lux |
+| Termistor NTC (`sensorTemp`) | OUT → D35, VCC → 3V3, GND | Temperatura corporal, em °C |
 
 ### Simular uma queda
 
@@ -102,6 +104,42 @@ No painel do MPU6050, leve **dois** eixos ao máximo ao mesmo tempo (por exemplo
 deixando parado. O simulador limita cada eixo a 2 g (19,6 m/s²), abaixo do limiar de impacto (20 m/s²): por isso um eixo
 só nunca conta como impacto. O buzzer toca e o LED vermelho acende; o botão "Estou bem" os desliga, e o fim do prazo
 também. Sem impacto, ficar parado por tempo suficiente abre o pedido por imobilidade prolongada.
+
+### Sinais vitais e luz (`sinais.leitura`)
+
+A cada 3 s o firmware lê os sensores e envia um `sinais.leitura` a `POST /dados` (seção 1.1 de [`schemas.md`](schemas.md)),
+com a mesma sessão, o mesmo certificado e o mesmo contador `sequence` da imobilidade.
+
+| Dado | Campo | De onde vem | Como mudar na simulação |
+| --- | --- | --- | --- |
+| Temperatura corporal | `temperaturaCorporalC` (°C, uma casa) | NTC no D35 | painel do NTC (`temperature`); começa em 36,5 |
+| Luz | `luminosidadeLux` (lux) | LDR no D34 | painel do LDR (`lux`); começa em 300 |
+| Batimento | `batimentoBpm` (inteiro) | **simulado no firmware** | não há controle: varia sozinho entre 60 e 100 bpm, até 2 bpm por amostra |
+
+- **Só a temperatura é usada pelo servidor** hoje: a análise alerta com **duas leituras seguidas ≥ 37,8 °C** (cerca de 6 s) e
+  rearma com duas normais. `batimentoBpm` e `luminosidadeLux` são campos **adicionais**: a borda os aceita (campo desconhecido
+  é tolerado) e os grava no `payload` de `leituras`, mas nenhuma regra, resumo ou alerta os usa ainda. Quem for usá-los no
+  servidor deve incluí-los no contrato `wokwi-sinais`.
+- **O contrato exige a temperatura.** Sem temperatura válida o firmware **não envia** o `sinais.leitura` (nem luz, nem
+  batimento) e a imobilidade segue normal. Válida é de 30,0 a 43,0 °C (a faixa da análise): o NTC solto do corpo, como o
+  padrão do Wokwi (24 °C), cai fora. A Serial avisa **uma vez** (`sinais vitais suspensos…`) e outra ao voltar
+  (`sinais vitais retomados…`).
+- **Por que o batimento é simulado:** o Wokwi não tem sensor de pulso com simulação (a peça `wokwi-heart-beat-sensor` é só
+  desenho, sem atributo nem comportamento), e o feedback de aula pede para evitar potenciômetro como sensor
+  ([`entregas.md`](entregas.md)). Segue o previsto no README: dado da pulseira mockado dentro de limite fixo
+  (`BPM_MIN`, `BPM_MAX` e `BPM_PASSO` em `sketch.ino`).
+- **Pinos:** os sensores analógicos ficam no ADC1 (GPIO 32 a 39). O ADC2 (inclui D25, D26, D27, D14 e D13, já usados) não lê
+  com o Wi-Fi ligado. Alimente-os pelo **3V3**: o ADC lê no máximo 3,3 V.
+- **Conversão:** as fórmulas são as da documentação do Wokwi de cada peça, com 12 bits (4095) no lugar de 1023. `beta` (NTC) e
+  `gamma`/`rl10` (LDR) do `diagram.json` precisam coincidir com `NTC_BETA`, `LDR_GAMMA` e `LDR_RL10_KOHM` do `sketch.ino`.
+- **Nenhum valor vai para a Serial** (dado de saúde). Para conferir o que chegou ao servidor:
+
+  ```bash
+  docker compose -f SensorServer/docker-compose.yml exec -T db psql -U flow -d flow -c "SELECT instante_ingestao, payload FROM leituras WHERE tipo_evento = 'sinais.leitura' ORDER BY id DESC LIMIT 3"
+  ```
+
+Para ver o alerta: ajuste o NTC para 38 °C ou mais, espere cerca de 6 s e consulte o estado do cuidador (`alertas`, tipo
+`alerta_temperatura_corporal_alta`). Volte a 36,5 °C por duas leituras para rearmar.
 
 Medido numa execução: a telemetria fica espaçada em cerca de 1 s, e cada handshake TLS no ESP32 simulado leva cerca de
 3,2 s (no login e depois de mais de 10 s sem chamadas, quando o bridge fecha a conexão ociosa).
@@ -120,6 +158,8 @@ Medido numa execução: a telemetria fica espaçada em cerca de 1 s, e cada hand
 | `handshake com certificado falhou 3 vezes` | O bridge recusou o certificado (vencido, de outra CA ou CA de dispositivos recriada); o firmware pede outro sozinho |
 | A simulação para de enviar | A aba do simulador ficou oculta |
 | Telemetria chega, mas o buzzer nunca toca | Simulação pausada (aba oculta), firmware não recompilado depois de uma mudança, ou o pedido expirou antes de chegar (registrado em `confirmacoes`) |
+| Não chega `sinais.leitura` | O NTC está fora de 30 a 43 °C (o padrão do Wokwi é 24 °C; confira o aviso `sinais vitais suspensos` na Serial), a sessão ainda não está online, ou o firmware não foi recompilado |
+| Temperatura ou luz muito diferentes do painel | O ADC não está em 3,3 V ↔ 4095 (confira `ADC_FUNDO_ESCALA`), VCC do sensor fora do 3V3, ou `beta`/`gamma`/`rl10` do `diagram.json` diferentes das constantes do `sketch.ino` |
 | Se o `wokwigw` não alcança `127.0.0.1` | No `Bridge/.env`, `FLOW_BRIDGE_HOST=0.0.0.0`, e inclua o IP do computador no certificado do bridge (`--ip`) |
 
 O teste da lógica do firmware no PC, sem Wokwi, está em `sketch/host_test/README.md`.

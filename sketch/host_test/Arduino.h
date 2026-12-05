@@ -9,6 +9,7 @@
 #include <cstdio>
 #define HIGH 1
 #define LOW 0
+#define INPUT 0
 #define INPUT_PULLUP 2
 #define OUTPUT 3
 static unsigned long g_millis = 0;
@@ -17,6 +18,15 @@ inline void delay(unsigned long) {}
 static int g_pin[64];
 static int g_tone_pin = -1; static unsigned g_tone_freq = 0;
 inline void pinMode(int, int) {}
+// ADC falso: o teste fixa o valor bruto (0..4095) que cada pino devolve; 0 por padrao (= sensor solto, sem leitura valida)
+static int g_adc[64];
+static int g_adc_leituras = 0;
+inline int analogRead(int p) { g_adc_leituras++; return g_adc[p]; }
+inline void analogReadResolution(int) {}
+// random(min, max) do Arduino (max exclusivo). Por padrao rand() (semente fixa: o teste e repetivel); o teste pode forcar o valor.
+static const long RANDOM_LIVRE = -1000000;
+static long g_random_fixo = RANDOM_LIVRE;
+inline long random(long a, long b) { return g_random_fixo != RANDOM_LIVRE ? g_random_fixo : a + (long)(std::rand() % (b - a)); }
 inline void digitalWrite(int p, int v) { g_pin[p] = v; }
 inline int digitalRead(int p) { return g_pin[p]; }
 inline void tone(int pin, unsigned f) { g_tone_pin = pin; g_tone_freq = f; }

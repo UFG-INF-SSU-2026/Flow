@@ -70,6 +70,31 @@ def main() -> int:
                 confere("BEGIN CERTIFICATE" in emitido.certificado_pem, "o CSR do firmware (EC P-256, ECDSA-SHA256) e aceito por borda/emissao.py e vira certificado")
             except Exception as e:                           # noqa: BLE001
                 confere(False, f"o CSR do firmware foi recusado pelo servidor: {e}")
+        # sinais.leitura (temperatura corporal, batimento e luz): os eventos reais do firmware contra o contrato e a regra do servidor
+        from analise import regra_sinais
+        from comum import contratos
+        eventos = [json.loads(l) for l in (Path(pasta) / "flow_sinais.jsonl").read_text().splitlines() if l.strip()]
+        confere(len(eventos) >= 6, f"o harness gerou sinais.leitura suficientes para conferir ({len(eventos)})")
+        confere(all(contratos.validar("wokwi-sinais", e) == [] for e in eventos), "todo sinais.leitura do firmware cumpre o contrato wokwi-sinais")
+        confere(all(contratos.validar("roteamento", e) == [] for e in eventos), "todo sinais.leitura do firmware cumpre o roteamento (source e user_id)")
+        confere(all({"batimentoBpm", "luminosidadeLux"} <= set(e) for e in eventos), "todo sinais.leitura traz batimentoBpm e luminosidadeLux (campos adicionais)")
+        estado = regra_sinais.EstadoSinais()
+        alertas, invalidos, duplicados = [], 0, 0
+        for e in eventos:
+            try:
+                regra_sinais.validar_evento(e)
+            except regra_sinais.EventoInvalido:
+                invalidos += 1
+                continue
+            if regra_sinais.eh_duplicado(e["user_id"], e, estado=estado):
+                duplicados += 1
+                continue
+            a = regra_sinais.avaliar_regra(e["user_id"], e, estado=estado)
+            if a:
+                alertas.append(a)
+        confere(invalidos == 0 and duplicados == 0, "a regra de sinais aceita todos (faixa plausivel, sem duplicado)")
+        confere(len(alertas) == 1 and alertas[0]["tipo"] == regra_sinais.TIPO_ALERTA and alertas[0]["temperaturaCorporalC"] == 38.5,
+                "38,5 C em leituras seguidas gera exatamente UM alerta de temperatura corporal; 36,5 C nao gera")
     print("\nOK" if not falhas else f"\nFALHAS: {falhas}")
     return 1 if falhas else 0
 

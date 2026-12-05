@@ -16,6 +16,23 @@ static std::vector<unsigned long> sequencias() {
 }
 static int contaRota(const char* rota) { int n = 0; for (auto& c : g_chamadas) if (c.rota == rota) n++; return n; }
 
+// ---- sinais.leitura enviados (linhas de g_rede_eventos) ----
+static std::vector<std::string> sinaisEnviados() {
+  std::vector<std::string> r; size_t ini = 0;
+  while (ini < g_rede_eventos.size()) {
+    size_t fim = g_rede_eventos.find('\n', ini); if (fim == std::string::npos) fim = g_rede_eventos.size();
+    std::string l = g_rede_eventos.substr(ini, fim - ini);
+    if (l.find("\"eventType\":\"sinais.leitura\"") != std::string::npos) r.push_back(l);
+    ini = fim + 1;
+  }
+  return r;
+}
+static int contaTexto(const std::string& todo, const char* t) { int n = 0; size_t p = 0; while ((p = todo.find(t, p)) != std::string::npos) { n++; p += strlen(t); } return n; }
+static bool perto(double a, double b, double tol) { return fabs(a - b) <= tol; }
+// ADC que o Wokwi daria para uma temperatura / uma luz (modelo do sensor, calculado de forma independente da conversao do firmware)
+static int adcDeCelsius(double c) { double r = exp(NTC_BETA * (1.0 / (c + 273.15) - 1.0 / 298.15)); return (int)lround(ADC_FUNDO_ESCALA * r / (1.0 + r)); }
+static int adcDeLux(double lux) { double R = LDR_RL10_KOHM * 1000.0 * pow(10.0 / lux, LDR_GAMMA); return (int)lround(ADC_FUNDO_ESCALA * R / (R + 10000.0)); }
+
 // ---- servidor falso ----
 static int g_logins = 0, g_emissoes = 0, g_refreshes = 0;
 static int g_login_codigo = 200, g_emissao_codigo = 200, g_refresh_codigo = 200, g_dados_codigo = 200;
@@ -351,6 +368,88 @@ int main() {
     reinicia(); g_relogio_ok = false; avanca(8000);
     CHECK(g_chamadas.empty() && !has("imobilidade"), "sem horario valido nada e enviado (nem eventos, nem push, nem renovacao)");
     g_relogio_ok = true; avanca(2000); CHECK(has("imobilidade.leitura") && online(), "com o horario, tudo segue"); }
+
+  // ================= Sinais vitais e luz: NTC, LDR e batimento simulado =================
+  { const size_t serialAntes = Serial.out.size();
+    // --- pinos: ADC1 (o ADC2 nao le com o Wi-Fi ligado) e sem colisao com os demais pinos do circuito ---
+    { int usados[] = {PIN_BTN_CONFIRM, PIN_BTN_REARM, PIN_LED_SUSPEITA, PIN_LED_ALERTA, PIN_BUZZER, 21, 22, PIN_LDR, PIN_NTC}; bool distintos = true;
+      for (size_t i = 0; i < sizeof(usados) / sizeof(usados[0]); i++) for (size_t j = i + 1; j < sizeof(usados) / sizeof(usados[0]); j++) if (usados[i] == usados[j]) distintos = false;
+      CHECK(PIN_LDR >= 32 && PIN_LDR <= 39 && PIN_NTC >= 32 && PIN_NTC <= 39, "LDR e NTC em pinos do ADC1 (GPIO 32 a 39)");
+      CHECK(distintos, "os pinos dos sensores nao colidem com os do circuito"); }
+    // --- NTC: ancoras calculadas a parte (equacao beta + divisor de 10 kohm; formula da documentacao do Wokwi, 12 bits) ---
+    { struct P { int adc; double c; }; const P ancoras[] = {{1825, 30.0}, {1574, 36.0}, {1554, 36.5}, {1503, 37.8}, {1476, 38.5}, {1419, 40.0}, {1310, 43.0}};
+      bool ok = true; for (auto& a : ancoras) { float c = -1; if (!ntcParaCelsius(a.adc, c) || !perto(c, a.c, 0.001)) ok = false; }
+      CHECK(ok, "NTC: leituras de 30 a 43 C convertem para a temperatura certa, com uma casa decimal");
+      bool volta = true; for (double c = 30.0; c <= 43.0; c += 0.1) { float r = -1; if (!ntcParaCelsius(adcDeCelsius(c), r) || !perto(r, c, 0.11)) volta = false; }
+      CHECK(volta, "NTC: ida e volta (temperatura -> ADC -> temperatura) fica a menos de 0,1 C em toda a faixa corporal");
+      float c = 123.0f; bool invalido = true;
+      for (int adc : {0, 1, 1000, 1300, 1900, 2048, 2093, 3000, 4094, 4095, 5000, -1}) if (ntcParaCelsius(adc, c)) invalido = false;
+      CHECK(invalido && c == 123.0f, "NTC: solto (0 V ou 3,3 V), 25 C, 24 C (padrao do Wokwi) e fora de 30 a 43 C nao valem e nao escrevem na saida"); }
+    // --- LDR: ancoras da tabela oficial do Wokwi (analogRead de 10 bits a 5 V, na mesma fracao do fundo de escala) e saturacoes ---
+    CHECK(perto(ldrParaLux(2045), 100.0, 1.0) && perto(ldrParaLux(680), 1000.0, 5.0) && perto(ldrParaLux(1295), 300.0, 1.0) &&
+          perto(ldrParaLux(3412), 10.0, 0.1) && perto(ldrParaLux(4063), 0.1, 0.01), "LDR: 0,1 / 10 / 100 / 300 / 1000 lux batem com a tabela oficial");
+    CHECK(ldrParaLux(0) == LUX_TETO && ldrParaLux(-5) == LUX_TETO && ldrParaLux(32) == LUX_TETO && ldrParaLux(ADC_FUNDO_ESCALA) == 0.0f && ldrParaLux(9999) == 0.0f,
+          "LDR: 0 V e 100000 lux saturam no teto; 3,3 V e escuro total (0 lux); nunca NaN");
+    { bool volta = true; for (double l : {0.5, 2.0, 25.0, 100.0, 750.0, 3000.0, 9000.0}) if (!perto(ldrParaLux(adcDeLux(l)) / l, 1.0, 0.03)) volta = false;
+      CHECK(volta, "LDR: ida e volta (lux -> ADC -> lux) fica a menos de 3 %"); }
+    // --- batimento simulado: sempre dentro dos limites, passo curto, e nao constante ---
+    { bpmAtual = BPM_INICIAL; g_random_fixo = BPM_PASSO; for (int i = 0; i < 100; i++) batimentoSimulado();
+      CHECK(bpmAtual == BPM_MAX, "batimento: subindo sempre, trava no limite superior");
+      g_random_fixo = -BPM_PASSO; for (int i = 0; i < 100; i++) batimentoSimulado();
+      CHECK(bpmAtual == BPM_MIN, "batimento: descendo sempre, trava no limite inferior");
+      g_random_fixo = RANDOM_LIVRE; bpmAtual = BPM_INICIAL; bool dentro = true; int menor = 1000, maior = 0, anterior = bpmAtual, maiorPasso = 0;
+      for (int i = 0; i < 5000; i++) { int b = batimentoSimulado(); if (b < BPM_MIN || b > BPM_MAX) dentro = false; if (b < menor) menor = b; if (b > maior) maior = b;
+        if (abs(b - anterior) > maiorPasso) { maiorPasso = abs(b - anterior); }
+        anterior = b; }
+      CHECK(dentro && maiorPasso <= BPM_PASSO && maior > menor, "batimento: 5000 amostras aleatorias ficam em 60..100, com passo <= 2 e variando");
+      bpmAtual = BPM_INICIAL; }
+    // --- ponta a ponta: sinais.leitura de 3 em 3 s, com os campos do contrato, por /dados e com certificado ---
+    std::vector<std::string> paraOServidor;                      // tudo o que o firmware enviou, para o Python conferir contra o servidor real
+    reinicia(); g_adc[PIN_NTC] = 1554; g_adc[PIN_LDR] = 1295; avanca(9500);
+    { std::vector<std::string> v = sinaisEnviados();
+      CHECK(v.size() >= 3 && v.size() <= 4, "com NTC valido, sinais.leitura sai a cada ~3 s (3 ou 4 em 9,5 s)");
+      bool campos = !v.empty(), rota = !v.empty(), intervalo = v.size() >= 2, inteiro = !v.empty(); double tPrev = -1;
+      for (auto& l : v) { paraOServidor.push_back(l);
+        JsonDocument d; if (deserializeJson(d, l) != DeserializationError::Ok) { campos = false; continue; }
+        if (!(d["schemaVersion"] == 3 && d["deviceId"] == "esp32-decisao-imobilidade-01" && d["entityId"] == "idoso-simulado-01" && d["user_id"] == 7 && d["source"] == "wokwi" &&
+              d["sequence"].is<unsigned long>() && d["eventTimeMs"].is<unsigned long>())) campos = false;
+        if (!perto(d["temperaturaCorporalC"].as<double>(), 36.5, 0.001) || !perto(d["luminosidadeLux"].as<double>(), 300.0, 1.0)) campos = false;
+        int bpm = d["batimentoBpm"] | -1; if (!d["batimentoBpm"].is<int>() || bpm < BPM_MIN || bpm > BPM_MAX) inteiro = false;
+        if (!d["value"].isNull() || !d["unit"].isNull() || !d["state"].isNull()) campos = false;     // o contrato de sinais nao tem value, unit nem state
+        double t = d["eventTimeMs"].as<double>(); if (tPrev >= 0 && (t - tPrev < 2990 || t - tPrev > 3100)) intervalo = false; tPrev = t; }
+      for (auto& c : g_chamadas) if (c.plano.find("sinais.leitura") != std::string::npos && (c.rota != "/dados" || !c.comCertificado || c.bearer.empty())) rota = false;
+      CHECK(campos, "sinais.leitura traz schemaVersion 3, deviceId, entityId, user_id da sessao, source wokwi, temperatura 36,5 e luz ~300 lux, sem value/unit/state");
+      CHECK(inteiro, "batimentoBpm e inteiro e fica entre 60 e 100");
+      CHECK(intervalo, "intervalo entre sinais.leitura de ~3 s (eventTimeMs)");
+      CHECK(rota, "sinais.leitura vai a POST /dados, com token e certificado (nunca a /eventos)"); }
+    CHECK(has("imobilidade.leitura") && sequencias().size() > 8, "a imobilidade segue emitindo ao lado dos sinais");
+    { std::vector<unsigned long> q = sequencias(); bool cresce = true; for (size_t i = 1; i < q.size(); i++) if (q[i] <= q[i - 1]) cresce = false;
+      CHECK(cresce, "sequence continua estritamente crescente com sinais e imobilidade no mesmo contador"); }
+    // --- temperatura alta: o valor chega como medido (a regra do servidor decide o alerta) ---
+    reinicia(); g_adc[PIN_NTC] = 1476; avanca(9500);
+    { std::vector<std::string> v = sinaisEnviados(); bool alta = v.size() >= 3;
+      for (auto& l : v) { paraOServidor.push_back(l); JsonDocument d; deserializeJson(d, l); if (!perto(d["temperaturaCorporalC"].as<double>(), 38.5, 0.001)) alta = false; }
+      CHECK(alta, "NTC em 38,5 C: sinais.leitura leva 38,5 (acima do limiar de 37,8 do servidor)"); }
+    // --- NTC sem leitura valida (24 C, o padrao do Wokwi): nada de sinais, aviso UMA vez, imobilidade intacta; ao voltar, retoma ---
+    size_t marca = Serial.out.size();                            // a Serial e cumulativa: conta so o texto novo de cada fase
+    reinicia(); g_adc[PIN_NTC] = adcDeCelsius(24.0); avanca(9500);
+    CHECK(sinaisEnviados().empty() && has("imobilidade.leitura"), "NTC fora da faixa corporal: nenhum sinais.leitura, e a imobilidade continua");
+    CHECK(contaTexto(Serial.out.substr(marca), "sinais vitais suspensos") == 1, "o aviso de suspensao sai uma vez so, nao a cada ciclo");
+    marca = Serial.out.size();
+    g_adc[PIN_NTC] = 1554; avanca(3500);
+    CHECK(!sinaisEnviados().empty() && contaTexto(Serial.out.substr(marca), "sinais vitais retomados") == 1, "NTC volta ao normal: sinais retomam e o aviso sai uma vez");
+    for (auto& l : sinaisEnviados()) paraOServidor.push_back(l);
+    // --- sem horario valido ou sem rede, nada sai ---
+    reinicia(); g_relogio_ok = false; avanca(4000);
+    CHECK(g_chamadas.empty(), "sem horario valido, sinais.leitura tambem nao sai");
+    g_relogio_ok = true; avanca(3500); CHECK(!sinaisEnviados().empty(), "e volta com o horario");
+    // --- nada de sinal vital na Serial: o texto novo dela nao tem nem um digito ---
+    { std::string novo = Serial.out.substr(serialAntes); bool semDigito = true; for (char ch : novo) if (ch >= '0' && ch <= '9') semDigito = false;
+      CHECK(!novo.empty() && semDigito && novo.find("temperaturaCorporalC") == std::string::npos && novo.find("batimento") == std::string::npos,
+            "a Serial so diz que ha ou nao leitura valida; nenhum valor de sinal vital passa por ela"); }
+    // eventos reais do firmware para o Python conferir contra o servidor (verificar_contra_python.py)
+    { std::ofstream f(pastaVetores() + "/flow_sinais.jsonl"); for (auto& l : paraOServidor) f << l << "\n"; }
+    g_adc[PIN_NTC] = 0; g_adc[PIN_LDR] = 0; reinicia(); }
 
   // ================= Serial e segredos =================
   CHECK(Serial.out.find("segredo-teste") == std::string::npos && Serial.out.find("eventType") == std::string::npos && Serial.out.find("acc-") == std::string::npos &&

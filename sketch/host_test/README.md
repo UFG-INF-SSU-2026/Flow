@@ -5,7 +5,7 @@ Teste da lógica do firmware no PC, com um "Arduino falso" e um **dublê do tran
 (já decifrado com o `envelope.h` **real** do firmware), responde login, emissão de certificado, refresh e `/dados`, e entrega bytes de
 SSE em chunks. Assim o teste cobre o que roda no PC: envelope AES-GCM, login, tokens e renovação, geração real de chave e CSR (mbedTLS),
 a ordem do boot, falha fechada sem certificado, reemissão após falhas, leitura do push (chunks, SSE, validação, deduplicação,
-reconexão e backoff), buzzer, LEDs e a máquina de imobilidade. Não faz parte do build do Arduino/Wokwi.
+reconexão e backoff), buzzer, LEDs e a máquina de imobilidade, e os sinais vitais e a luz (conversão do NTC e do LDR contra valores calculados à parte, batimento simulado, `sinais.leitura`). Não faz parte do build do Arduino/Wokwi.
 
 Dependências no PC (Linux/WSL/macOS): `g++`, mbedTLS (`libmbedtls-dev`) e a biblioteca ArduinoJson (só os cabeçalhos, v7):
 
@@ -26,7 +26,7 @@ Com o harness compilado e `SensorServer/requirements.txt` instalado:
 python verificar_contra_python.py
 ```
 
-Confere o formato do envelope nas duas direções (o texto cifrado do firmware, com o mesmo nonce, é igual ao do Python) e que o CSR
+Confere também que os `sinais.leitura` do firmware cumprem o contrato `wokwi-sinais` e a regra de temperatura corporal do servidor. Confere o formato do envelope nas duas direções (o texto cifrado do firmware, com o mesmo nonce, é igual ao do Python) e que o CSR
 gerado pelo firmware é aceito por `borda/emissao.py` (a mesma validação da rota `POST /auth/certificado`) e vira certificado.
 
 ## O que este teste **não** cobre

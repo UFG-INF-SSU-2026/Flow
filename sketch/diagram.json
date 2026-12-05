@@ -16,7 +16,12 @@
     { "type": "wokwi-led", "id": "ledSuspeita", "top": -280, "left": 460, "attrs": { "color": "yellow", "label": "Suspeita" } },
     { "type": "wokwi-led", "id": "ledAlerta",   "top": -180, "left": 460, "attrs": { "color": "red",    "label": "Alerta"   } },
 
-    { "type": "wokwi-buzzer", "id": "buzzer1", "top": -60, "left": 460, "attrs": { "volume": "0.1" } }
+    { "type": "wokwi-buzzer", "id": "buzzer1", "top": -60, "left": 460, "attrs": { "volume": "0.1" } },
+
+    { "type": "wokwi-photoresistor-sensor", "id": "sensorLuz", "top": 30, "left": -240,
+      "attrs": { "lux": "300", "gamma": "0.7", "rl10": "50" } },
+    { "type": "wokwi-ntc-temperature-sensor", "id": "sensorTemp", "top": 120, "left": -210,
+      "attrs": { "temperature": "36.5", "beta": "3950" } }
   ],
   "connections": [
     ["esp:TX0", "$serialMonitor:RX", "", []],
@@ -42,7 +47,15 @@
     ["ledAlerta:C", "esp:GND.1", "black", []],
 
     ["buzzer1:1", "esp:GND.1", "black", []],
-    ["buzzer1:2", "esp:D13",   "red",   []]
+    ["buzzer1:2", "esp:D13",   "red",   []],
+
+    ["sensorLuz:VCC", "esp:3V3",   "red",   []],
+    ["sensorLuz:GND", "esp:GND.2", "black", []],
+    ["sensorLuz:AO",  "esp:D34",   "green", []],
+
+    ["sensorTemp:VCC", "esp:3V3",   "red",    []],
+    ["sensorTemp:GND", "esp:GND.2", "black",  []],
+    ["sensorTemp:OUT", "esp:D35",   "orange", []]
   ],
   "dependencies": {},
   "serialMonitor": { "display": "always" }
