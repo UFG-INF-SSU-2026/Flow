@@ -160,9 +160,151 @@ SELECT a.application_name, s.ssl, s.version FROM pg_stat_ssl s JOIN pg_stat_acti
 SELECT id, instante_ingestao, user_id, fonte FROM leituras ORDER BY id DESC LIMIT 10;
 ```
 
+## Roteiro de demonstração (SQL)
+
+Seis consultas curtas mostram o banco trabalhando, na ordem em que se explica: o bruto fatiado em pedaços, as tarefas do próprio banco, os resumos, a compressão, as camadas de retenção e a série lida do resumo comparada com o cálculo sobre o bruto. Rodam em menos de um segundo num banco com a semente e podem ser repetidas por quem quiser (`docker compose exec db psql -U flow -d flow`, papel administrativo). Os horários saem em UTC; o dia dos resumos começa às 03:00 UTC, a meia-noite de Brasília.
+
+**Preparo.** Os dados de demonstração são **sintéticos** (`python -m flow_db semente popular --user-id 1 --device-id-wokwi <ID do firmware> --device-id-app <ID do celular> --aplicar-retencao`; para desfazer, `semente limpar --user-id 1`). Sem a retenção aplicada o bruto ainda teria cerca de 83 dias e o passo 5 não mostraria as camadas; se a semente já estava carregada sem ela, `semente camadas` a aplica. Depois, no `psql`, o preparo abaixo roda o job de compressão agora (ele roda sozinho a cada 12 h) e cria, **só nesta sessão**, uma função que mede uma consulta pelo plano de execução e as views usadas no passo 6. O `1` é o `user_id` da pessoa de demonstração.
+
+```sql
+-- ---- preparo da sessao (rodar uma vez, antes dos passos) ----
+-- Pre-condicao: `python -m flow_db semente popular ... --aplicar-retencao` (ou `semente camadas`) ja rodou. Sem a retencao o
+-- bruto ainda teria ~83 dias e o passo 5 nao mostraria as camadas.
+DO $$ BEGIN
+    IF (SELECT min(instante_ingestao) FROM leituras) < now() - interval '16 days' THEN
+        RAISE EXCEPTION 'o bruto ainda tem mais de 16 dias: rode "python -m flow_db semente camadas" antes';
+    END IF;
+END $$;
+
+-- O job de compressao roda sozinho a cada 12 h; aqui ele roda agora, para os pedacos com mais de 3 dias ja estarem comprimidos.
+SELECT job_id AS job_compressao FROM timescaledb_information.jobs
+WHERE proc_name = 'policy_compression' AND hypertable_name = 'leituras' \gset
+CALL run_job(:job_compressao);
+
+-- Mede uma consulta pelo plano de execucao do proprio PostgreSQL (EXPLAIN ANALYZE) e devolve o tempo de execucao.
+-- Roda uma vez para aquecer o cache e mede a segunda. Existe so nesta sessao (pg_temp).
+CREATE FUNCTION pg_temp.medir(consulta text) RETURNS TABLE (tempo_ms numeric) LANGUAGE plpgsql AS $f$
+DECLARE plano jsonb; texto text;
+BEGIN
+    EXECUTE consulta;
+    EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ' || consulta INTO texto;
+    plano := texto::jsonb;
+    tempo_ms := round((plano -> 0 ->> 'Execution Time')::numeric, 2);
+    RETURN NEXT;
+END $f$;
+
+-- Janela (dos ~10 aos ~1 dia atras, em faixas INTEIRAS de 12 h): onde o bruto e o resumo existem ao mesmo tempo.
+-- A origem 03:00 UTC e a dos resumos (meia-noite de Brasilia).
+CREATE TEMP VIEW janela AS
+SELECT time_bucket('12 hours', now() - interval '10 days', origin => '2000-01-01 03:00:00+00') AS ini,
+       time_bucket('12 hours', now() - interval '1 day',   origin => '2000-01-01 03:00:00+00') AS fim;
+
+-- A mesma serie (atividade do app, 12 em 12 horas) lida do resumo por hora e calculada sobre o bruto.
+CREATE TEMP VIEW serie_do_resumo AS
+SELECT time_bucket('12 hours', hora, origin => '2000-01-01 03:00:00+00') AS bucket, fonte,
+       sum(atividade_contagem)::bigint AS leituras_validas,
+       round((sum(atividade_soma) / nullif(sum(atividade_contagem), 0))::numeric, 2) AS atividade_media,
+       round(max(atividade_maxima)::numeric, 2) AS atividade_maxima
+FROM resumo_hora, janela
+WHERE user_id = 1 AND fonte = 'app' AND hora >= ini AND hora < fim
+GROUP BY 1, 2;
+
+CREATE TEMP VIEW serie_do_bruto AS
+SELECT time_bucket('12 hours', instante_ingestao, origin => '2000-01-01 03:00:00+00') AS bucket, fonte,
+       count(atividade_valida(fonte, tipo_evento, payload))::bigint AS leituras_validas,
+       round(avg(atividade_valida(fonte, tipo_evento, payload))::numeric, 2) AS atividade_media,
+       round(max(atividade_valida(fonte, tipo_evento, payload))::numeric, 2) AS atividade_maxima
+FROM leituras, janela
+WHERE user_id = 1 AND fonte = 'app'
+  AND tipo_evento IN ('sinais.leitura', 'imobilidade.leitura', 'telemetria', 'leitura_ambiente')
+  AND instante_ingestao >= ini AND instante_ingestao < fim
+GROUP BY 1, 2;
+```
+
+**1. O bruto é fatiado no tempo.** Um pedaço (chunk) por dia; só os últimos ~15 dias existem, e os com mais de 3 dias já estão comprimidos.
+
+```sql
+SELECT range_start::date AS de, range_end::date AS ate, is_compressed AS comprimido
+FROM timescaledb_information.chunks
+WHERE hypertable_name = 'leituras'
+ORDER BY range_start;
+```
+
+**2. O próprio banco faz a manutenção.** Retenção, atualização dos resumos e compressão são tarefas agendadas do TimescaleDB, sem código da aplicação.
+
+```sql
+SELECT CASE proc_name WHEN 'policy_retention' THEN 'retencao'
+                      WHEN 'policy_compression' THEN 'compressao'
+                      ELSE 'atualizacao do resumo' END AS tarefa,
+       hypertable_name AS alvo,
+       schedule_interval AS roda_a_cada,
+       coalesce(config ->> 'drop_after', config ->> 'compress_after',
+                (config ->> 'start_offset') || ' ate ' || (config ->> 'end_offset') || ' atras') AS prazo
+FROM timescaledb_information.jobs
+WHERE hypertable_name IS NOT NULL
+ORDER BY job_id;
+```
+
+**3. Resumos por hora e por dia.** O por dia lê o por hora.
+
+```sql
+SELECT c.view_name AS resumo,
+       coalesce(p.view_name, 'leituras') AS le_de,
+       (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I', c.view_name), false, true, '')))[1]::text::int AS linhas
+FROM timescaledb_information.continuous_aggregates c
+LEFT JOIN timescaledb_information.continuous_aggregates p ON p.materialization_hypertable_name = c.hypertable_name
+ORDER BY c.view_name DESC;
+```
+
+**4. Tamanho antes e depois da compressão.** Soma só dos pedaços que já estão comprimidos (tabela, índices e TOAST); é o número medido no banco em que se roda, sem estimativa.
+
+```sql
+SELECT total_chunks AS pedacos,
+       number_compressed_chunks AS comprimidos,
+       pg_size_pretty(before_compression_total_bytes) AS antes,
+       pg_size_pretty(after_compression_total_bytes) AS depois
+FROM hypertable_compression_stats('leituras');
+```
+
+**5. Retenção em camadas.** O bruto mais antigo tem cerca de 14 dias; o resumo por dia mais antigo da pessoa tem o tamanho da semente (cerca de 83 dias; a retenção dos resumos é de 90). O bruto expira, o resumo fica.
+
+```sql
+SELECT 'bruto (leituras)' AS camada, date_trunc('minute', min(instante_ingestao)) AS mais_antigo,
+       floor(extract(epoch FROM now() - min(instante_ingestao)) / 86400)::int AS dias_atras
+FROM leituras WHERE user_id = 1
+UNION ALL
+SELECT 'resumo por dia', min(dia), floor(extract(epoch FROM now() - min(dia)) / 86400)::int
+FROM resumo_dia WHERE user_id = 1;
+```
+
+**6. A série vem do resumo, com o mesmo resultado do bruto.** A janela vai de cerca de 10 a cerca de 1 dia atrás, em faixas inteiras de 12 h: é onde o bruto e o resumo existem ao mesmo tempo. (a) a série lida do resumo por hora com `time_bucket`; (b) quantas linhas diferem da mesma conta feita sobre o bruto (esperado: 0); (c) quantas linhas cada caminho lê na janela e o tempo de execução do plano (`EXPLAIN ANALYZE`, segunda execução).
+
+```sql
+SELECT * FROM serie_do_resumo ORDER BY bucket DESC LIMIT 8;
+
+SELECT (SELECT count(*) FROM (SELECT * FROM serie_do_resumo EXCEPT SELECT * FROM serie_do_bruto) a)
+     + (SELECT count(*) FROM (SELECT * FROM serie_do_bruto EXCEPT SELECT * FROM serie_do_resumo) b) AS linhas_diferentes,
+       (SELECT count(*) FROM serie_do_resumo) AS pontos_do_resumo,
+       (SELECT count(*) FROM serie_do_bruto) AS pontos_do_bruto;
+
+SELECT 'resumo por hora' AS origem,
+       (SELECT count(*) FROM resumo_hora, janela WHERE user_id = 1 AND fonte = 'app' AND hora >= ini AND hora < fim) AS linhas_de_origem,
+       m.tempo_ms
+FROM pg_temp.medir('SELECT * FROM serie_do_resumo') m
+UNION ALL
+SELECT 'bruto (leituras)',
+       (SELECT count(*) FROM leituras, janela WHERE user_id = 1 AND fonte = 'app'
+          AND tipo_evento IN ('sinais.leitura', 'imobilidade.leitura', 'telemetria', 'leitura_ambiente')
+          AND instante_ingestao >= ini AND instante_ingestao < fim),
+       m.tempo_ms
+FROM pg_temp.medir('SELECT * FROM serie_do_bruto') m;
+```
+
+**O que foi medido.** Numa semente de ~83 dias (~38 mil leituras de uma pessoa), em PostgreSQL 16 com TimescaleDB 2.30.2: pedaços comprimidos de 13 MB para 1496 kB (o "antes" depende do histórico da tabela: num banco em que a semente tinha sido carregada duas vezes deu 24 MB, causa não verificada); no passo 6c, 216 linhas lidas no resumo contra 6480 no bruto, e cerca de 0,3 ms contra cerca de 20 ms (o bruto, com os pedaços antigos lidos comprimidos). São números **daquele banco e daquele volume**: não valem para outro volume nem para outra máquina, e o roteiro mostra os do banco em que roda. Os blocos lidos do plano variam entre sessões (cache do catálogo) e por isso não são mostrados.
+
 ## Pendências
 
-- **Compressão e resumos não verificados em volume real:** o ganho de compressão e o comportamento da atualização foram vistos só com dados sintéticos pequenos. Não afirme ganho sem medir no seu banco (consulta `hypertable_compression_stats` acima).
+- **Compressão e resumos não verificados em volume real:** o ganho de compressão, o comportamento da atualização e os tempos do roteiro foram vistos só com dados sintéticos pequenos. Não afirme ganho sem medir no seu banco (passos 4 e 6 do roteiro acima).
 - **Resumos com defasagem:** até cerca de 1 h 30 no de hora; o dia em curso só entra no de dia depois que termina.
 - **Dia em UTC-3 fixo:** o dia do resumo usa `America/Sao_Paulo`; se o Brasil voltar ao horário de verão, o dia passa a ter 23 ou 25 horas em parte do ano e deve ser reavaliado.
 - **Leitura em tempo real dos resumos:** não ligada; leitura de dado ainda não materializado não foi verificada.
