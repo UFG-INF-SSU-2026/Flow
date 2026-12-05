@@ -164,7 +164,7 @@ SELECT id, instante_ingestao, user_id, fonte FROM leituras ORDER BY id DESC LIMI
 
 Seis consultas curtas mostram o banco trabalhando, na ordem em que se explica: o bruto fatiado em pedaços, as tarefas do próprio banco, os resumos, a compressão, as camadas de retenção e a série lida do resumo comparada com o cálculo sobre o bruto. Rodam em menos de um segundo num banco com a semente e podem ser repetidas por quem quiser (`docker compose exec db psql -U flow -d flow`, papel administrativo). Os horários saem em UTC; o dia dos resumos começa às 03:00 UTC, a meia-noite de Brasília.
 
-**Preparo.** Os dados de demonstração são **sintéticos** (`python -m flow_db semente popular --user-id 1 --device-id-wokwi <ID do firmware> --device-id-app <ID do celular> --aplicar-retencao`; para desfazer, `semente limpar --user-id 1`). Sem a retenção aplicada o bruto ainda teria cerca de 83 dias e o passo 5 não mostraria as camadas; se a semente já estava carregada sem ela, `semente camadas` a aplica. Depois, no `psql`, o preparo abaixo roda o job de compressão agora (ele roda sozinho a cada 12 h) e cria, **só nesta sessão**, uma função que mede uma consulta pelo plano de execução e as views usadas no passo 6. O `1` é o `user_id` da pessoa de demonstração.
+**Preparo.** Os dados de demonstração são **sintéticos** (`python -m flow_db semente popular --user-id 9 --device-id-wokwi <ID do firmware> --device-id-app <ID do celular> --aplicar-retencao`; para desfazer, `semente limpar --user-id 9`). Sem a retenção aplicada o bruto ainda teria cerca de 83 dias e o passo 5 não mostraria as camadas; se a semente já estava carregada sem ela, `semente camadas` a aplica. Depois, no `psql`, o preparo abaixo roda o job de compressão agora (ele roda sozinho a cada 12 h) e cria, **só nesta sessão**, uma função que mede uma consulta pelo plano de execução e as views usadas no passo 6. O `9` é o `user_id` da pessoa de demonstração (o mesmo do exemplo do `INSTRUCOES.md`, seção 1.5); troque se usar outro.
 
 ```sql
 -- ---- preparo da sessao (rodar uma vez, antes dos passos) ----
@@ -206,7 +206,7 @@ SELECT time_bucket('12 hours', hora, origin => '2000-01-01 03:00:00+00') AS buck
        round((sum(atividade_soma) / nullif(sum(atividade_contagem), 0))::numeric, 2) AS atividade_media,
        round(max(atividade_maxima)::numeric, 2) AS atividade_maxima
 FROM resumo_hora, janela
-WHERE user_id = 1 AND fonte = 'app' AND hora >= ini AND hora < fim
+WHERE user_id = 9 AND fonte = 'app' AND hora >= ini AND hora < fim
 GROUP BY 1, 2;
 
 CREATE TEMP VIEW serie_do_bruto AS
@@ -215,7 +215,7 @@ SELECT time_bucket('12 hours', instante_ingestao, origin => '2000-01-01 03:00:00
        round(avg(atividade_valida(fonte, tipo_evento, payload))::numeric, 2) AS atividade_media,
        round(max(atividade_valida(fonte, tipo_evento, payload))::numeric, 2) AS atividade_maxima
 FROM leituras, janela
-WHERE user_id = 1 AND fonte = 'app'
+WHERE user_id = 9 AND fonte = 'app'
   AND tipo_evento IN ('sinais.leitura', 'imobilidade.leitura', 'telemetria', 'leitura_ambiente')
   AND instante_ingestao >= ini AND instante_ingestao < fim
 GROUP BY 1, 2;
@@ -271,10 +271,10 @@ FROM hypertable_compression_stats('leituras');
 ```sql
 SELECT 'bruto (leituras)' AS camada, date_trunc('minute', min(instante_ingestao)) AS mais_antigo,
        floor(extract(epoch FROM now() - min(instante_ingestao)) / 86400)::int AS dias_atras
-FROM leituras WHERE user_id = 1
+FROM leituras WHERE user_id = 9
 UNION ALL
 SELECT 'resumo por dia', min(dia), floor(extract(epoch FROM now() - min(dia)) / 86400)::int
-FROM resumo_dia WHERE user_id = 1;
+FROM resumo_dia WHERE user_id = 9;
 ```
 
 **6. A série vem do resumo, com o mesmo resultado do bruto.** A janela vai de cerca de 10 a cerca de 1 dia atrás, em faixas inteiras de 12 h: é onde o bruto e o resumo existem ao mesmo tempo. (a) a série lida do resumo por hora com `time_bucket`; (b) quantas linhas diferem da mesma conta feita sobre o bruto (esperado: 0); (c) quantas linhas cada caminho lê na janela e o tempo de execução do plano (`EXPLAIN ANALYZE`, segunda execução).
@@ -288,12 +288,12 @@ SELECT (SELECT count(*) FROM (SELECT * FROM serie_do_resumo EXCEPT SELECT * FROM
        (SELECT count(*) FROM serie_do_bruto) AS pontos_do_bruto;
 
 SELECT 'resumo por hora' AS origem,
-       (SELECT count(*) FROM resumo_hora, janela WHERE user_id = 1 AND fonte = 'app' AND hora >= ini AND hora < fim) AS linhas_de_origem,
+       (SELECT count(*) FROM resumo_hora, janela WHERE user_id = 9 AND fonte = 'app' AND hora >= ini AND hora < fim) AS linhas_de_origem,
        m.tempo_ms
 FROM pg_temp.medir('SELECT * FROM serie_do_resumo') m
 UNION ALL
 SELECT 'bruto (leituras)',
-       (SELECT count(*) FROM leituras, janela WHERE user_id = 1 AND fonte = 'app'
+       (SELECT count(*) FROM leituras, janela WHERE user_id = 9 AND fonte = 'app'
           AND tipo_evento IN ('sinais.leitura', 'imobilidade.leitura', 'telemetria', 'leitura_ambiente')
           AND instante_ingestao >= ini AND instante_ingestao < fim),
        m.tempo_ms
