@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="prio_urgente_fundo">#E5484D</color>
+    <color name="prio_urgente_texto">#FFFFFF</color>
+    <color name="prio_sem_confirmacao_fundo">#4A1C1C</color>
+    <color name="prio_sem_confirmacao_texto">#FFC2C2</color>
+    <color name="prio_atencao_fundo">#4D3B0A</color>
+    <color name="prio_atencao_texto">#FFE08A</color>
+    <color name="prio_informativo_fundo">#1D3A2A</color>
+    <color name="prio_informativo_texto">#B5ECC8</color>
+
+    <color name="cartao_borda">#3A3A3A</color>
+
+    <color name="grafico_linha">#B9A7FF</color>
+    <color name="grafico_barra">#F0B060</color>
+    <color name="grafico_eixo">#6E6E6E</color>
+    <color name="grafico_texto">#AAAAAA</color>
+</resources>
