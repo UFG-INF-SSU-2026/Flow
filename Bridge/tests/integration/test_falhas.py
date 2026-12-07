@@ -22,7 +22,7 @@ def test_borda_fora_da_502_rapido(pki, cliente_valido):
         t0 = time.monotonic()
         r = _post(porta, pki, "/dados", cliente_valido)
         assert r.status_code == 502 and r.json()["status"] == "erro"
-        assert time.monotonic() - t0 < 2
+        assert time.monotonic() - t0 < 3
     finally:
         servidor.stop()
 

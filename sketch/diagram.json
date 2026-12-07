@@ -21,7 +21,9 @@
     { "type": "wokwi-photoresistor-sensor", "id": "sensorLuz", "top": 30, "left": -240,
       "attrs": { "lux": "300", "gamma": "0.7", "rl10": "50" } },
     { "type": "wokwi-ntc-temperature-sensor", "id": "sensorTemp", "top": 120, "left": -210,
-      "attrs": { "temperature": "36.5", "beta": "3950" } }
+      "attrs": { "temperature": "36.5", "beta": "3950" } },
+
+    { "type": "wokwi-heart-beat-sensor", "id": "sensorBatimento", "top": 210, "left": -200, "attrs": {} }
   ],
   "connections": [
     ["esp:TX0", "$serialMonitor:RX", "", []],
@@ -55,7 +57,10 @@
 
     ["sensorTemp:VCC", "esp:3V3",   "red",    []],
     ["sensorTemp:GND", "esp:GND.2", "black",  []],
-    ["sensorTemp:OUT", "esp:D35",   "orange", []]
+    ["sensorTemp:OUT", "esp:D35",   "orange", []],
+
+    ["sensorBatimento:VCC", "esp:3V3",   "red",   []],
+    ["sensorBatimento:GND", "esp:GND.2", "black", []]
   ],
   "dependencies": {},
   "serialMonitor": { "display": "always" }

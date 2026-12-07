@@ -97,6 +97,10 @@ certificado, nada é enviado às rotas protegidas; sem o horário certo, nada é
 | Buzzer | D13 | Toca enquanto o pedido de confirmação está aberto |
 | Fotorresistor LDR (`sensorLuz`) | AO → D34, VCC → 3V3, GND | Luz do ambiente, em lux |
 | Termistor NTC (`sensorTemp`) | OUT → D35, VCC → 3V3, GND | Temperatura corporal, em °C |
+<<<<<<< HEAD
+=======
+| Sensor de batimento (`sensorBatimento`) | VCC → 3V3, GND; **OUT sem ligação** | Só ilustrativo: não fornece dado (ver "Sinais vitais e luz") |
+>>>>>>> feat(wokwi): sensores de temperatura (NTC), luz (LDR) e batimento simulado
 
 ### Simular uma queda
 
@@ -127,7 +131,12 @@ com a mesma sessão, o mesmo certificado e o mesmo contador `sequence` da imobil
 - **Por que o batimento é simulado:** o Wokwi não tem sensor de pulso com simulação (a peça `wokwi-heart-beat-sensor` é só
   desenho, sem atributo nem comportamento), e o feedback de aula pede para evitar potenciômetro como sensor
   ([`entregas.md`](entregas.md)). Segue o previsto no README: dado da pulseira mockado dentro de limite fixo
+<<<<<<< HEAD
   (`BPM_MIN`, `BPM_MAX` e `BPM_PASSO` em `sketch.ino`).
+=======
+  (`BPM_MIN`, `BPM_MAX` e `BPM_PASSO` em `sketch.ino`). A peça `wokwi-heart-beat-sensor` está no circuito **só como
+  ilustração**: tem VCC e GND ligados, mas o `OUT` fica solto e o firmware não lê nenhum pino dela.
+>>>>>>> feat(wokwi): sensores de temperatura (NTC), luz (LDR) e batimento simulado
 - **Pinos:** os sensores analógicos ficam no ADC1 (GPIO 32 a 39). O ADC2 (inclui D25, D26, D27, D14 e D13, já usados) não lê
   com o Wi-Fi ligado. Alimente-os pelo **3V3**: o ADC lê no máximo 3,3 V.
 - **Conversão:** as fórmulas são as da documentação do Wokwi de cada peça, com 12 bits (4095) no lugar de 1023. `beta` (NTC) e
