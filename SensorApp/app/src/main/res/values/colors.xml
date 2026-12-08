@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Selos de prioridade do historico do cuidador: fundo e texto -->
+    <color name="prio_urgente_fundo">#B3261E</color>
+    <color name="prio_urgente_texto">#FFFFFF</color>
+    <color name="prio_sem_confirmacao_fundo">#FBDADA</color>
+    <color name="prio_sem_confirmacao_texto">#7A1313</color>
+    <color name="prio_atencao_fundo">#FFEBC2</color>
+    <color name="prio_atencao_texto">#5C3D00</color>
+    <color name="prio_informativo_fundo">#DDF3E4</color>
+    <color name="prio_informativo_texto">#14532D</color>
+
+    <color name="cartao_borda">#D6D6D6</color>
+
+    <!-- Graficos do cuidador -->
+    <color name="grafico_linha">#5B4BC4</color>
+    <color name="grafico_barra">#D9822B</color>
+    <color name="grafico_eixo">#9A9A9A</color>
+    <color name="grafico_texto">#5F5F5F</color>
+</resources>
