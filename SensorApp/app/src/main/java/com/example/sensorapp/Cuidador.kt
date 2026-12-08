@@ -31,13 +31,21 @@ data class EpisodioCuidador(
     val resultado: String?
 )
 
+/**
+ * Ultimo sinais.leitura valido do ESP32 (`ultimosSinais` do estado). Cada valor e null se faltou ou veio invalido naquele
+ * evento. O batimento e SIMULADO pelo firmware. [instante] e o relogio do servidor.
+ */
+data class UltimosSinais(val instante: Long, val temperaturaC: Double?, val batimentoBpm: Int?)
+
 /** Resposta de GET /cuidador/<user_id>/estado. [geradoEm] e o relogio do servidor, em milissegundos. */
 data class Estado(
     val userId: Int,
     val geradoEm: Long,
     val comunicacoes: List<Comunicacao>,
     val episodioAberto: EpisodioCuidador?,
-    val alertas: List<AlertaCuidador>
+    val alertas: List<AlertaCuidador>,
+    /** null: sem sinais vitais recentes (ou campo ausente/ilegivel: e opcional e nao invalida a resposta). */
+    val ultimosSinais: UltimosSinais? = null
 )
 
 /** Resposta de GET /cuidador/<user_id>/historico, mais recentes primeiro. */
@@ -65,7 +73,7 @@ fun lerEstado(json: String): Estado? {
         else -> return null
     }
     val alertas = lista(raiz.opt("alertas")) { alerta(it) } ?: return null
-    return Estado(userId, geradoEm, comunicacoes, episodioAberto, alertas)
+    return Estado(userId, geradoEm, comunicacoes, episodioAberto, alertas, ultimosSinais(raiz.opt("ultimosSinais")))
 }
 
 /** Como [lerEstado], para a resposta do historico. */
@@ -84,6 +92,7 @@ fun lerHistorico(json: String): Historico? {
  */
 fun linhasDoEstado(estado: Estado, decorridoMs: Long, fuso: TimeZone = TimeZone.getDefault()): List<String> {
     val linhas = mutableListOf<String>()
+    estado.ultimosSinais?.let { linhas.add(linhaDosSinais(it, estado.geradoEm - it.instante + decorridoMs)) }
     if (estado.comunicacoes.isEmpty()) {
         linhas.add("Sem comunicação registrada.")
     }
@@ -118,6 +127,14 @@ fun linhasDoHistorico(historico: Historico, fuso: TimeZone = TimeZone.getDefault
     for (e in historico.episodios) itens.add(e.abertoEm to descricao(e))
     // sortedByDescending e estavel; null conta como o mais antigo.
     return itens.sortedByDescending { it.first ?: Long.MIN_VALUE }.map { comData(it.first, it.second, fuso) }
+}
+
+/** "Sinais (há 8 s): temperatura corporal 36,6 °C · batimento 72 bpm (simulado)"; o que faltar sai da linha. */
+fun linhaDosSinais(s: UltimosSinais, idadeMs: Long): String {
+    val partes = mutableListOf<String>()
+    s.temperaturaC?.let { partes.add("temperatura corporal " + String.format(Locale.forLanguageTag("pt-BR"), "%.1f", it) + " °C") }
+    s.batimentoBpm?.let { partes.add("batimento $it bpm (simulado)") }
+    return "Sinais (${ha(idadeMs)}): " + partes.joinToString(" · ")
 }
 
 /** Idade em texto curto: "agora", "há 40 s", "há 3 min", "há 2 h", "há 5 dias". Valor negativo conta como zero. */
@@ -205,6 +222,16 @@ private fun comunicacao(o: JSONObject): Comunicacao? {
         fonte = o.texto("fonte") ?: return null,
         instante = o.instante("instante")
     )
+}
+
+/** Tolerante: ausente, null, sem instante ou sem nenhum valor valido = null. Tipo errado num valor = so aquele valor null. */
+private fun ultimosSinais(bruto: Any?): UltimosSinais? {
+    val o = bruto as? JSONObject ?: return null
+    val instante = o.instante("instante") ?: return null
+    val temperatura = (o.opt("temperaturaCorporalC") as? Number)?.toDouble()?.takeIf { it.isFinite() }
+    val batimento = (o.opt("batimentoBpm") as? Number)?.toInt()
+    if (temperatura == null && batimento == null) return null
+    return UltimosSinais(instante, temperatura, batimento)
 }
 
 private fun alerta(o: JSONObject): AlertaCuidador? {

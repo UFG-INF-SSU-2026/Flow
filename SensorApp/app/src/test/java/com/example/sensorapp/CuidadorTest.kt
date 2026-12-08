@@ -34,6 +34,37 @@ class CuidadorTest {
         assertTrue(linhas.contains("24/11 19:20  Alerta: luz inadequada"))
     }
 
+    private fun comSinais(sinais: String) = estadoJson().replace("\"episodioAberto\":", "\"ultimosSinais\":$sinais,\"episodioAberto\":")
+
+    @Test
+    fun ultimosSinaisViramAPrimeiraLinhaComAIdade() {
+        val e = lerEstado(comSinais("""{"instante":"2026-11-24T19:39:52+00:00","temperaturaCorporalC":36.6,"batimentoBpm":72}"""))!!
+        assertEquals(UltimosSinais(lerIso8601("2026-11-24T19:39:52+00:00")!!, 36.6, 72), e.ultimosSinais)
+        // geradoEm 19:40:00.123 - 19:39:52 = ~8 s, mais o tempo desde a chegada (0)
+        assertEquals("Sinais (há 8 s): temperatura corporal 36,6 °C · batimento 72 bpm (simulado)", linhasDoEstado(e, 0, utc)[0])
+    }
+
+    @Test
+    fun ultimosSinaisSoComTemperaturaOuSoComBatimento() {
+        val soTemp = lerEstado(comSinais("""{"instante":"2026-11-24T19:39:00+00:00","temperaturaCorporalC":37.9,"batimentoBpm":null}"""))!!
+        assertEquals("Sinais (há 1 min): temperatura corporal 37,9 °C", linhasDoEstado(soTemp, 0, utc)[0])
+        val soBpm = lerEstado(comSinais("""{"instante":"2026-11-24T19:39:00+00:00","temperaturaCorporalC":null,"batimentoBpm":125}"""))!!
+        assertEquals("Sinais (há 1 min): batimento 125 bpm (simulado)", linhasDoEstado(soBpm, 0, utc)[0])
+    }
+
+    @Test
+    fun ultimosSinaisAusentesNulosOuIlegiveisNaoInvalidamOEstado() {
+        for (sinais in listOf("null", "\"x\"", """{"temperaturaCorporalC":36.6}""",
+                              """{"instante":"ontem","batimentoBpm":70}""",
+                              """{"instante":"2026-11-24T19:39:00+00:00","temperaturaCorporalC":"36","batimentoBpm":"70"}""")) {
+            val e = lerEstado(comSinais(sinais))
+            assertNotNull(sinais, e)
+            assertNull(sinais, e!!.ultimosSinais)
+            assertTrue(linhasDoEstado(e, 0, utc).none { it.startsWith("Sinais") })
+        }
+        assertNull(lerEstado(estadoJson())!!.ultimosSinais)                        // servidor antigo: campo ausente
+    }
+
     @Test
     fun estadoComEpisodioAbertoNulo() {
         val e = lerEstado(estadoJson("null"))!!

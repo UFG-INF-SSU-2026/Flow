@@ -110,7 +110,7 @@ HORA_FIM_NOITE = 6
 LEITURAS_CONSECUTIVAS_PARA_ALERTA = 3
 
 # ===========================================================================
-# 5. SINAIS VITAIS (temperatura corporal)
+# 5. SINAIS VITAIS (temperatura corporal e batimento)
 # ===========================================================================
 
 # Faixa plausivel da temperatura corporal (graus Celsius). Leitura fora dela e descartada como semantica invalida.
@@ -121,9 +121,36 @@ TEMPERATURA_CORPORAL_MAX_C = 43.0
 # clinica: o alerta e so uma consulta ao estado e ao historico do cuidador.
 TEMPERATURA_CORPORAL_LIMIAR_C = 37.8
 
-# Debounce: leituras consecutivas fora do limiar para gerar o alerta, e leituras consecutivas normais para rearmar.
+# Debounce: leituras consecutivas fora do limiar para gerar o alerta, e leituras consecutivas normais para rearmar. Vale
+# para cada condicao dos sinais (temperatura corporal, batimento alto, batimento baixo) e da luz do ESP32.
 LEITURAS_SINAIS_PARA_ALERTA = 2
 LEITURAS_SINAIS_PARA_REARMAR = 2
+
+# Batimento (bpm), campo opcional `batimentoBpm` do sinais.leitura. O do ESP32 e SIMULADO pelo firmware (nao ha sensor de
+# pulso no Wokwi). Faixa plausivel: fora dela o evento inteiro e descartado como semantica invalida (a mesma faixa do
+# resumo no banco, funcao batimento_valido da migracao 0007).
+BATIMENTO_MIN_BPM = 30
+BATIMENTO_MAX_BPM = 220
+# Limiares do alerta (valores iniciais, sem validacao clinica): acima de ALTO ou abaixo de BAIXO a leitura esta fora.
+BATIMENTO_LIMIAR_ALTO_BPM = 120
+BATIMENTO_LIMIAR_BAIXO_BPM = 50
+
+# ===========================================================================
+# 5b. LUZ AMBIENTE DO ESP32 (lux)
+# ===========================================================================
+
+# Campo opcional `luminosidadeLux` do sinais.leitura (fotorresistor do ESP32). Diferente da luz do celular (regra 4, que
+# usa a cor da luz, CCT): o ESP32 so mede lux. Ele tambem nao tem relogio de parede, entao a hora e a de INGESTAO no
+# servidor, no fuso local (UTC-3 fixo, o mesmo dos resumos: o Brasil nao tem horario de verao desde 2019).
+FUSO_LOCAL_HORAS = -3
+# Escuro de dia: abaixo de LUX_LIMIAR_ESCURO entre HORA_INICIO_DIA (inclusive) e HORA_FIM_DIA (exclusive).
+LUX_LIMIAR_ESCURO = 50.0
+HORA_INICIO_DIA = 8
+HORA_FIM_DIA = 18
+# Luz acesa de madrugada: acima de LUX_LIMIAR_ACESO de HORA_INICIO_MADRUGADA (inclusive) ate HORA_FIM_MADRUGADA (exclusive).
+LUX_LIMIAR_ACESO = 50.0
+HORA_INICIO_MADRUGADA = 23
+HORA_FIM_MADRUGADA = 6
 
 # ===========================================================================
 # 6. ACAO SOBRE DADO RECENTE

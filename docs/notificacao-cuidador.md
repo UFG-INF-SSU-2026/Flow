@@ -29,7 +29,8 @@ flowchart LR
 
 ## O que ele notifica
 
-- **Alerta** de luz inadequada ou de imobilidade.
+- **Alerta** de luz inadequada (celular), de imobilidade, de temperatura corporal alta, de batimento alto ou baixo
+  (simulado) e de luz do ambiente do ESP32 (escuro de dia, acesa de madrugada). Cada alerta já traz uma `mensagem` curta.
 - **Episódio sem resposta:** episódio encerrado com resultado `EXPIRADO`. O `CONFIRMADO` (a pessoa respondeu "Estou bem")
   normalmente não gera aviso.
 - A mensagem não repete dados pessoais além do necessário; a localização não sai das rotas do cuidador.

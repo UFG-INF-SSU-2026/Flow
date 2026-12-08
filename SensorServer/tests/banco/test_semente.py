@@ -73,7 +73,11 @@ def test_popular_de_novo_da_o_mesmo_resultado(repo, admin):
 
 
 def test_limpar_remove_tudo_do_usuario_e_nao_toca_nos_outros(repo, admin):
-    _leitura_de_outro(repo, datetime.now(timezone.utc) - timedelta(days=2))
+    # Meio-dia local de dois dias atras (e nao "agora - 2 dias"): entre 00:00 e 03:00 UTC isso cairia num dia local que a
+    # primeira atualizacao (que comeca no pedaco do bruto, a meia-noite UTC) nao cobre inteiro, e o resumo por dia do outro
+    # so apareceria na atualizacao da semente, como se ela o tivesse tocado.
+    meio_dia = inicio_do_bucket(datetime.now(timezone.utc), 86400) - timedelta(days=2) + timedelta(hours=12)
+    _leitura_de_outro(repo, meio_dia)
     semente.atualizar_resumos(admin)
     do_outro = _contar(admin, OUTRO)
     assert do_outro["leituras"] == 1 and do_outro["resumo_hora"] == 1

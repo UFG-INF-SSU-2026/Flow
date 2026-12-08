@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "flow/wokwi-sinais",
   "title": "Wokwi -> servidor: sinais vitais (POST /dados)",
-  "description": "So a estrutura. A faixa plausivel da temperatura corporal e regra da analise.",
+  "description": "So a estrutura. As faixas plausiveis (temperatura corporal, batimento) e a luz nao negativa sao regra da analise. batimentoBpm e luminosidadeLux sao opcionais; o batimento do ESP32 e SIMULADO pelo firmware.",
   "x-versao": 3,
   "type": "object",
   "required": [
@@ -33,6 +33,12 @@
       "type": "integer"
     },
     "temperaturaCorporalC": {
+      "type": "number"
+    },
+    "batimentoBpm": {
+      "type": "integer"
+    },
+    "luminosidadeLux": {
       "type": "number"
     }
   }

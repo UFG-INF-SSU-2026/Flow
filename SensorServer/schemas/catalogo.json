@@ -80,6 +80,16 @@
       "rota": "tabela alertas",
       "secao": null
     },
+    "alerta-batimento": {
+      "versao_const": null,
+      "rota": "tabela alertas",
+      "secao": null
+    },
+    "alerta-luz-ambiente": {
+      "versao_const": null,
+      "rota": "tabela alertas",
+      "secao": null
+    },
     "confirmacao-registro": {
       "versao_const": null,
       "rota": "tabela confirmacoes",

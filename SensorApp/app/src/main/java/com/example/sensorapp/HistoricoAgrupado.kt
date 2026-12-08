@@ -10,8 +10,8 @@ import java.util.TimeZone
  * Historico do cuidador organizado para a tela: um cartao por episodio (em vez de uma linha por registro), agrupado por
  * dia, com prioridade e totais do periodo. Sem android.*: roda na JVM.
  *
- * Origem dos dados. O celular so coleta aceleracao e luz (MonitorService/MainActivity); temperatura corporal e a imobilidade
- * medida pelo ESP32 vem do Wokwi. Com [SOMENTE_DADOS_DO_CELULAR] ligado, o historico mostra apenas o que nasceu em
+ * Origem dos dados. O celular so coleta aceleracao e luz (MonitorService/MainActivity); temperatura corporal, batimento
+ * (simulado), a luz de outro comodo e a imobilidade medida pelo ESP32 vem do Wokwi. Com [SOMENTE_DADOS_DO_CELULAR] ligado, o historico mostra apenas o que nasceu em
  * dispositivo de fonte "app": episodios e alertas cujo `deviceId` e de um dispositivo que o estado informa como "app".
  * As confirmacoes seguem o episodio a que pertencem.
  */
@@ -25,8 +25,20 @@ const val SOMENTE_DADOS_DO_CELULAR = false
 /** Fonte (campo `fonte` das comunicacoes) do celular. */
 const val FONTE_CELULAR = "app"
 
-/** Tipos de alerta que so o celular produz (leitura de luz). Os demais alertas conhecidos nascem no ESP32. */
-val TIPOS_DE_ALERTA_DO_CELULAR: Set<String> = setOf("alerta_luz_inadequada")
+/**
+ * Tipos de alerta que so o celular produz (leitura de luz). Os demais alertas conhecidos nascem no ESP32. O servidor manda o
+ * tipo SEM o prefixo "alerta_" ("luz_inadequada"); compare sempre com [tipoDeAlerta], que aceita as duas formas.
+ */
+val TIPOS_DE_ALERTA_DO_CELULAR: Set<String> = setOf("luz_inadequada")
+
+/** Alertas de luz (do celular e do ESP32): informativos, e nao de atencao como os de saude e de queda. */
+val TIPOS_DE_ALERTA_DE_LUZ: Set<String> = setOf("luz_inadequada", "ambiente_escuro", "luz_acesa_de_madrugada")
+
+/** O tipo do alerta sem o prefixo "alerta_" (o servidor ja manda assim; tolera a forma com prefixo). */
+fun tipoDeAlerta(tipo: String): String = tipo.removePrefix("alerta_")
+
+/** O alerta nasceu no celular? */
+fun alertaDoCelular(tipo: String): Boolean = tipoDeAlerta(tipo) in TIPOS_DE_ALERTA_DO_CELULAR
 
 /** O servidor devolve ate este numero de itens em cada lista do historico (HISTORICO_CUIDADOR_MAX). */
 const val LIMITE_DE_ITENS_DO_HISTORICO = 150
@@ -226,7 +238,7 @@ private fun textoDaConfirmacao(c: ConfirmacaoCuidador): String = when (c.tipo) {
 }
 
 private fun itemDoAlerta(a: AlertaCuidador, fuso: TimeZone): ItemHistorico {
-    val luz = a.tipo in TIPOS_DE_ALERTA_DO_CELULAR
+    val luz = tipoDeAlerta(a.tipo) in TIPOS_DE_ALERTA_DE_LUZ
     return ItemHistorico(
         chave = "al:${a.instante}:${a.deviceId}:${a.tipo}",
         instante = a.instante,

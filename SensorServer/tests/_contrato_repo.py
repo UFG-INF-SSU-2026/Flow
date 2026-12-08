@@ -224,6 +224,11 @@ def _temperatura(horas, valor, user_id=1):
     return _bruta(horas, "wokwi", "sinais.leitura", {"temperaturaCorporalC": valor}, user_id)
 
 
+def _sinais(horas, user_id=1, **payload):
+    """sinais.leitura do ESP32 com os campos dados (temperaturaCorporalC, batimentoBpm, luminosidadeLux)."""
+    return _bruta(horas, "wokwi", "sinais.leitura", payload, user_id)
+
+
 def _imobilidade(horas, valor, user_id=1):
     return _bruta(horas, "wokwi", "imobilidade.leitura", {"value": valor}, user_id)
 
@@ -233,7 +238,7 @@ def _alerta(horas, tipo, user_id=1):
             "episodio_id": None, "schema_version": 3}
 
 
-COLUNAS_DA_SERIE = {"instante", "fonte", "temperatura_corporal", "atividade", "luz"}
+COLUNAS_DA_SERIE = {"instante", "fonte", "temperatura_corporal", "batimento", "atividade", "luz"}
 
 
 def _medida(contagem, minimo, media, maximo):
@@ -254,8 +259,27 @@ def serie_resume_cada_fonte_no_seu_bucket(repo):
     assert celular["atividade"] == _medida(2, 1.0, 2.0, 3.0) and celular["luz"] == _medida(2, 100, 200, 300)
     assert celular["temperatura_corporal"] is None
     assert esp32["temperatura_corporal"] == _medida(2, 36.0, 37.0, 38.0) and esp32["atividade"] == _medida(2, 0.5, 1.0, 1.5)
-    assert esp32["luz"] is None
+    assert esp32["luz"] is None and esp32["batimento"] is None and celular["batimento"] is None
     assert depois["luz"] == _medida(1, 50, 50, 50) and depois["atividade"] is None
+
+
+def serie_resume_batimento_e_luz_do_esp32_separada_da_do_celular(repo):
+    repo.gravar_leituras([
+        _sinais(1, temperaturaCorporalC=36.0, batimentoBpm=60, luminosidadeLux=200.0),
+        _sinais(2, temperaturaCorporalC=36.0, batimentoBpm=100, luminosidadeLux=400.0),
+        _sinais(2, batimentoBpm=30), _sinais(2, batimentoBpm=220),                                    # 30 e 220 valem
+        _sinais(3, batimentoBpm=29), _sinais(3, batimentoBpm=221), _sinais(3, batimentoBpm="80"),     # fora da faixa, texto
+        _sinais(3, batimentoBpm=True), _sinais(3, luminosidadeLux=-1.0), _sinais(3, luminosidadeLux="9"),
+        _bruta(3, "wokwi", "imobilidade.leitura", {"batimentoBpm": 70, "luminosidadeLux": 70.0}),     # so do sinais.leitura
+        _bruta(3, "app", "sinais.leitura", {"batimentoBpm": 70, "luminosidadeLux": 70.0}),           # batimento so do wokwi
+        _app(1, luminosidade=10), _app(2, luminosidade=30),
+        _sinais(1, batimentoBpm=90, luminosidadeLux=999.0, user_id=2)])                               # de outra pessoa
+    celular, esp32 = repo.serie_agregada(1, _h(0), _h(24), SEIS_HORAS)
+    assert (celular["fonte"], esp32["fonte"]) == ("app", "wokwi")
+    assert celular["luz"] == _medida(2, 10, 20, 30) and celular["batimento"] is None
+    assert esp32["luz"] == _medida(2, 200, 300, 400)                       # nunca misturada com a do celular
+    assert esp32["batimento"] == _medida(4, 30, 102.5, 220)
+    assert esp32["temperatura_corporal"] == _medida(2, 36.0, 36.0, 36.0)
 
 
 def serie_so_conta_o_valido_e_so_o_intervalo_pedido(repo):
@@ -310,12 +334,31 @@ def alertas_sao_contados_por_bucket_e_tipo_sem_limite(repo):
         (_h(0), "alerta_imobilidade", 1), (_h(0), "alerta_luz_inadequada", 203), (_h(0), "alerta_temperatura_corporal_alta", 2)]
 
 
+def ultimos_sinais_pegam_o_evento_valido_mais_recente(repo):
+    assert repo.ultimos_sinais(1, _h(-48)) is None
+    repo.gravar_leituras([
+        _sinais(1, temperaturaCorporalC=36.6, batimentoBpm=70, luminosidadeLux=300.0),
+        _sinais(2, temperaturaCorporalC=37.2, batimentoBpm=88),
+        _sinais(3, temperaturaCorporalC=99.0, batimentoBpm=999),                 # nada valido: nao conta
+        _sinais(3.5, luminosidadeLux=50.0),                                    # so luz: nao conta
+        _imobilidade(4, 0.5), _app(4, luminosidade=10),                        # outros eventos: nao contam
+        _sinais(5, temperaturaCorporalC=36.0, batimentoBpm=60, user_id=2)])    # de outra pessoa
+    u = repo.ultimos_sinais(1, _h(-48))
+    assert u == {"instante": _h(2), "temperatura_corporal": 37.2, "batimento": 88}
+    repo.gravar_leituras([_sinais(6, temperaturaCorporalC=36.9)])             # sem batimento
+    assert repo.ultimos_sinais(1, _h(-48)) == {"instante": _h(6), "temperatura_corporal": 36.9, "batimento": None}
+    assert repo.ultimos_sinais(1, _h(7)) is None                                # nada desde
+    repo.gravar_leituras([_sinais(8, temperaturaCorporalC=50.0, batimentoBpm=75)])
+    assert repo.ultimos_sinais(1, _h(7)) == {"instante": _h(8), "temperatura_corporal": None, "batimento": 75}
+
+
 def alertas_sem_ocorrencia_devolvem_lista_vazia(repo):
     assert repo.contar_alertas(1, _h(0), _h(24), SEIS_HORAS) == []
     repo.gravar_alerta(_alerta(1, "alerta_luz_inadequada", user_id=2))
     assert repo.contar_alertas(1, _h(0), _h(24), SEIS_HORAS) == []
 
 
-RESUMO = [serie_resume_cada_fonte_no_seu_bucket, serie_so_conta_o_valido_e_so_o_intervalo_pedido,
+RESUMO = [serie_resume_cada_fonte_no_seu_bucket, serie_resume_batimento_e_luz_do_esp32_separada_da_do_celular,
+          ultimos_sinais_pegam_o_evento_valido_mais_recente, serie_so_conta_o_valido_e_so_o_intervalo_pedido,
           serie_sem_leitura_do_usuario_e_vazia, serie_de_um_dia_segue_o_dia_de_sao_paulo,
           alertas_sao_contados_por_bucket_e_tipo_sem_limite, alertas_sem_ocorrencia_devolvem_lista_vazia]

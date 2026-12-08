@@ -17,8 +17,9 @@
   Sinais vitais e ambiente (sinais.leitura, a cada SINAIS_MS, independente da máquina de imobilidade):
     - temperatura corporal: NTC (wokwi-ntc-temperature-sensor) no D35;
     - luz: fotorresistor LDR (wokwi-photoresistor-sensor) no D34;
-    - batimento cardíaco: SIMULADO em software, dentro de limites fixos (o Wokwi não tem sensor de pulso simulado; os dados da
-      pulseira do idoso são mockados, como previsto no README).
+    - batimento cardíaco: SIMULADO em software, entre 40 e 130 bpm, quase sempre perto do repouso e, de vez em quando, um episódio
+      alto ou baixo que dispara o alerta do servidor (o Wokwi não tem sensor de pulso simulado; os dados da pulseira do idoso são
+      mockados, como previsto no README).
 
   Comunicação: somente HTTPS (TLS 1.2+) com a API do bridge, pelo WiFi (transporte_wifi.h). O firmware é dono do protocolo:
   faz o próprio login (sessao.h), gera a chave e pede o certificado de cliente (mTLS), cifra cada mensagem (envelope.h) e recebe
@@ -112,11 +113,20 @@ const float LDR_RL10_KOHM = 50.0;
 const float LUX_TETO      = 100000.0;      // teto do sensor (luz direta do sol); acima disso o valor satura aqui
 
 // Batimento SIMULADO (o Wokwi nao tem sensor de pulso simulado; a pulseira do idoso e mockada, README, "Fase de crescimento"):
-// passeio aleatorio de ate +-BPM_PASSO por amostra, sempre entre BPM_MIN e BPM_MAX (faixa de repouso de um adulto).
-const int BPM_MIN     = 60;
-const int BPM_MAX     = 100;
-const int BPM_INICIAL = 72;
-const int BPM_PASSO   = 2;
+// passeio "com peso", sempre entre BPM_MIN e BPM_MAX. A cada amostra o valor anda 1/BPM_PESO da distancia ate um ALVO, mais um
+// ruido de +-BPM_RUIDO. O alvo e BPM_REPOUSO; com chance de 1 em BPM_CHANCE_EPISODIO por amostra comeca um episodio de
+// BPM_EPISODIO_AMOSTRAS amostras com alvo alto ou baixo, alem dos limiares de alerta do servidor (acima de 120 e abaixo de 50,
+// SensorServer/analise/const.py). Com SINAIS_MS = 3 s: um episodio a cada ~5 min, em media, de ~1 min.
+const int  BPM_MIN               = 40;
+const int  BPM_MAX               = 130;
+const int  BPM_INICIAL           = 72;
+const int  BPM_REPOUSO           = 72;
+const int  BPM_ALVO_ALTO         = 128;
+const int  BPM_ALVO_BAIXO        = 42;
+const int  BPM_PESO              = 4;      // anda 1/4 da distancia ate o alvo por amostra
+const int  BPM_RUIDO             = 2;
+const long BPM_CHANCE_EPISODIO   = 100;
+const int  BPM_EPISODIO_AMOSTRAS = 20;
 
 // ---- Estado ----
 enum EstadoSistema { NORMAL, AGUARDANDO_CONFIRMACAO, ALERTA_CONFIRMADO };
@@ -168,6 +178,8 @@ float magMaxCiclo = 0.0;
 unsigned long tUltimoSinais = 0;
 bool sinaisSuspensos = false;          // temperatura sem leitura valida: so serve para a mensagem da Serial sair UMA vez por mudanca
 int bpmAtual = BPM_INICIAL;
+int bpmAlvo = BPM_REPOUSO;
+int bpmEpisodioRestante = 0;            // amostras que faltam no episodio alto/baixo em curso (0 = em repouso)
 
 // ---- Debounce ----
 int lastRawConfirm = HIGH, stableConfirm = HIGH;
@@ -262,17 +274,23 @@ float ldrParaLux(int adc) {
   return lux > LUX_TETO ? LUX_TETO : lux;
 }
 
-// Proximo batimento simulado (bpm). Chamado uma vez por sinais.leitura.
+// Proximo batimento simulado (bpm). Chamado uma vez por sinais.leitura. Os limites superiores de random() sao exclusivos.
 int batimentoSimulado() {
-  bpmAtual += (int)random(-BPM_PASSO, BPM_PASSO + 1);                     // o limite superior de random() e exclusivo
+  if (bpmEpisodioRestante > 0) {
+    if (--bpmEpisodioRestante == 0) bpmAlvo = BPM_REPOUSO;              // fim do episodio: volta a puxar para o repouso
+  } else if (random(0, BPM_CHANCE_EPISODIO) == 0) {
+    bpmAlvo = random(0, 2) == 0 ? BPM_ALVO_ALTO : BPM_ALVO_BAIXO;
+    bpmEpisodioRestante = BPM_EPISODIO_AMOSTRAS;
+  }
+  bpmAtual += (bpmAlvo - bpmAtual) / BPM_PESO + (int)random(-BPM_RUIDO, BPM_RUIDO + 1);
   if (bpmAtual < BPM_MIN) bpmAtual = BPM_MIN;
   if (bpmAtual > BPM_MAX) bpmAtual = BPM_MAX;
   return bpmAtual;
 }
 
-// sinais.leitura (docs/schemas.md, secao 1.1): vai a POST /dados como a telemetria. `temperaturaCorporalC` e o que o servidor exige
-// e usa; `batimentoBpm` e `luminosidadeLux` sao campos ADICIONAIS (a borda tolera campos desconhecidos e os grava no payload; a
-// analise ainda nao os usa). Sem value, unit nem state, como o contrato.
+// sinais.leitura (docs/schemas.md, secao 1.1): vai a POST /dados como a telemetria. `temperaturaCorporalC` e o que o servidor exige;
+// `batimentoBpm` e `luminosidadeLux` sao opcionais no contrato. A analise usa os tres (alertas de temperatura, batimento e luz do
+// ambiente do ESP32) e os resumos do app do cuidador tambem. Sem value, unit nem state, como o contrato.
 void emitirSinais(float temperaturaC, int bpm, float lux) {
   sequence++;
   char buf[384];

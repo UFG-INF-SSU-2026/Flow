@@ -7,7 +7,7 @@ from ._pg import PgBase, jsonb
 from .repo import Repo
 
 
-_METRICAS = ("temperatura_corporal", "atividade", "luz")
+_METRICAS = ("temperatura_corporal", "batimento", "atividade", "luz")
 
 
 class Pg(PgBase, Repo):
@@ -158,6 +158,18 @@ class Pg(PgBase, Repo):
             if any(medidas.values()):
                 serie.append({"instante": l["instante"], "fonte": l["fonte"], **medidas})
         return serie
+
+    def ultimos_sinais(self, user_id: int, desde: datetime) -> dict | None:
+        # As mesmas funcoes de validacao dos resumos (migracoes 0003 e 0007): so os dois campos saem do payload.
+        with self._cx() as conn:
+            return conn.execute(
+                "SELECT instante, temperatura_corporal, batimento FROM ("
+                " SELECT instante_ingestao AS instante, id,"
+                "  temperatura_corporal_valida(fonte, tipo_evento, payload) AS temperatura_corporal,"
+                "  batimento_valido(fonte, tipo_evento, payload) AS batimento"
+                " FROM leituras WHERE user_id = %s AND instante_ingestao >= %s AND tipo_evento = 'sinais.leitura') s"
+                " WHERE temperatura_corporal IS NOT NULL OR batimento IS NOT NULL"
+                " ORDER BY instante DESC, id DESC LIMIT 1", (user_id, desde)).fetchone()
 
     def contar_alertas(self, user_id: int, inicio: datetime, fim: datetime, bucket_segundos: int) -> list[dict]:
         # Direto da tabela `alertas` (sem o limite de itens do historico), no mesmo bucket local da serie.

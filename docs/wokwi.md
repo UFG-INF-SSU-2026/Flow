@@ -97,10 +97,7 @@ certificado, nada é enviado às rotas protegidas; sem o horário certo, nada é
 | Buzzer | D13 | Toca enquanto o pedido de confirmação está aberto |
 | Fotorresistor LDR (`sensorLuz`) | AO → D34, VCC → 3V3, GND | Luz do ambiente, em lux |
 | Termistor NTC (`sensorTemp`) | OUT → D35, VCC → 3V3, GND | Temperatura corporal, em °C |
-<<<<<<< HEAD
-=======
 | Sensor de batimento (`sensorBatimento`) | VCC → 3V3, GND; **OUT sem ligação** | Só ilustrativo: não fornece dado (ver "Sinais vitais e luz") |
->>>>>>> feat(wokwi): sensores de temperatura (NTC), luz (LDR) e batimento simulado
 
 ### Simular uma queda
 
@@ -118,12 +115,15 @@ com a mesma sessão, o mesmo certificado e o mesmo contador `sequence` da imobil
 | --- | --- | --- | --- |
 | Temperatura corporal | `temperaturaCorporalC` (°C, uma casa) | NTC no D35 | painel do NTC (`temperature`); começa em 36,5 |
 | Luz | `luminosidadeLux` (lux) | LDR no D34 | painel do LDR (`lux`); começa em 300 |
-| Batimento | `batimentoBpm` (inteiro) | **simulado no firmware** | não há controle: varia sozinho entre 60 e 100 bpm, até 2 bpm por amostra |
+| Batimento | `batimentoBpm` (inteiro) | **simulado no firmware** | não há controle: fica perto de 72 bpm e, de vez em quando, sobe até perto de 128 ou desce até perto de 42 por cerca de 1 min, sempre entre 40 e 130 bpm |
 
-- **Só a temperatura é usada pelo servidor** hoje: a análise alerta com **duas leituras seguidas ≥ 37,8 °C** (cerca de 6 s) e
-  rearma com duas normais. `batimentoBpm` e `luminosidadeLux` são campos **adicionais**: a borda os aceita (campo desconhecido
-  é tolerado) e os grava no `payload` de `leituras`, mas nenhuma regra, resumo ou alerta os usa ainda. Quem for usá-los no
-  servidor deve incluí-los no contrato `wokwi-sinais`.
+- **O servidor usa os três** (contrato `wokwi-sinais`; regras na seção 1.1 de [`schemas.md`](schemas.md)). Cada alerta
+  exige **duas leituras seguidas** fora do limite (cerca de 6 s) e rearma com duas normais:
+  - temperatura corporal **≥ 37,8 °C**;
+  - batimento **> 120** ou **< 50 bpm** (é simulado: o alerta só mostra o caminho de ponta a ponta);
+  - luz do ESP32 **< 50 lux das 8h às 18h** (ambiente escuro de dia) ou **> 50 lux das 23h às 6h** (luz acesa de madrugada),
+    pela hora de chegada ao servidor, no horário de Brasília. É outro lugar que o celular: a luz dos dois nunca se mistura.
+  Os resumos do app do cuidador trazem a temperatura, o batimento e a luz do ESP32 (separada da do celular).
 - **O contrato exige a temperatura.** Sem temperatura válida o firmware **não envia** o `sinais.leitura` (nem luz, nem
   batimento) e a imobilidade segue normal. Válida é de 30,0 a 43,0 °C (a faixa da análise): o NTC solto do corpo, como o
   padrão do Wokwi (24 °C), cai fora. A Serial avisa **uma vez** (`sinais vitais suspensos…`) e outra ao voltar
@@ -131,12 +131,10 @@ com a mesma sessão, o mesmo certificado e o mesmo contador `sequence` da imobil
 - **Por que o batimento é simulado:** o Wokwi não tem sensor de pulso com simulação (a peça `wokwi-heart-beat-sensor` é só
   desenho, sem atributo nem comportamento), e o feedback de aula pede para evitar potenciômetro como sensor
   ([`entregas.md`](entregas.md)). Segue o previsto no README: dado da pulseira mockado dentro de limite fixo
-<<<<<<< HEAD
-  (`BPM_MIN`, `BPM_MAX` e `BPM_PASSO` em `sketch.ino`).
-=======
-  (`BPM_MIN`, `BPM_MAX` e `BPM_PASSO` em `sketch.ino`). A peça `wokwi-heart-beat-sensor` está no circuito **só como
+  (`BPM_MIN` e `BPM_MAX` em `sketch.ino`, 40 a 130). A cada amostra o valor anda um quarto do caminho até um alvo
+  (`BPM_PESO`), com um ruído de ±2 (`BPM_RUIDO`); o alvo é o repouso (72) e, com chance de 1 em 100 por amostra
+  (`BPM_CHANCE_EPISODIO`), vira 128 ou 42 por 20 amostras (`BPM_EPISODIO_AMOSTRAS`), o que exercita os dois alertas. A peça `wokwi-heart-beat-sensor` está no circuito **só como
   ilustração**: tem VCC e GND ligados, mas o `OUT` fica solto e o firmware não lê nenhum pino dela.
->>>>>>> feat(wokwi): sensores de temperatura (NTC), luz (LDR) e batimento simulado
 - **Pinos:** os sensores analógicos ficam no ADC1 (GPIO 32 a 39). O ADC2 (inclui D25, D26, D27, D14 e D13, já usados) não lê
   com o Wi-Fi ligado. Alimente-os pelo **3V3**: o ADC lê no máximo 3,3 V.
 - **Conversão:** as fórmulas são as da documentação do Wokwi de cada peça, com 12 bits (4095) no lugar de 1023. `beta` (NTC) e

@@ -13,9 +13,10 @@ import kotlin.math.abs
  * Resposta de GET /cuidador/<user_id>/resumo?periodo=...: leitura tolerante, grade de tempo, escalas e segmentos dos
  * graficos. Sem android.*: roda na JVM.
  *
- * Metricas que a rota entrega: atividade, temperatura corporal, luz e contagem de alertas por tipo. Uma metrica so vira
- * grafico se ha ao menos um valor dela no periodo ([graficosDoResumo]). Localizacao nao existe na resposta (o servidor
- * nunca a devolve ao cuidador).
+ * Metricas que a rota entrega: atividade, temperatura corporal, batimento (SIMULADO pelo firmware do ESP32), luz do celular
+ * e luz do ESP32 (lugares diferentes: nunca misturadas) e contagem de alertas por tipo. Uma metrica so vira grafico se ha ao
+ * menos um valor dela no periodo ([graficosDoResumo]). Localizacao nao existe na resposta (o servidor nunca a devolve ao
+ * cuidador).
  */
 
 /** Periodos aceitos pela rota (lista fechada do servidor) e como aparecem no seletor da tela. */
@@ -33,7 +34,11 @@ data class PontoResumo(
     val instante: Long,
     val atividade: MedidaResumo?,
     val temperatura: MedidaResumo?,
-    val luz: MedidaResumo?,
+    val batimento: MedidaResumo?,
+    /** `luzApp`: a luz medida pelo celular. */
+    val luzCelular: MedidaResumo?,
+    /** `luzWokwi`: a luz medida pelo ESP32, em outro comodo. */
+    val luzEsp32: MedidaResumo?,
     /** tipo do alerta -> quantidade no intervalo (so os que ocorreram). */
     val alertas: Map<String, Int>
 )
@@ -80,8 +85,8 @@ fun lerResumo(json: String): ResumoCuidador? {
     for (i in 0 until brutos.length()) {
         val o = brutos.opt(i) as? JSONObject ?: continue
         val instante = lerIso8601(o.opt("instante") as? String) ?: continue
-        pontos.add(PontoResumo(instante, medida(o.opt("atividade")), medida(o.opt("temperaturaCorporal")), medida(o.opt("luz")),
-            contagens(o.opt("alertas"))))
+        pontos.add(PontoResumo(instante, medida(o.opt("atividade")), medida(o.opt("temperaturaCorporal")),
+            medida(o.opt("batimento")), medida(o.opt("luzApp")), medida(o.opt("luzWokwi")), contagens(o.opt("alertas"))))
     }
     return ResumoCuidador(userId, geradoEm, periodo, bucket, inicio, fim, raiz.opt("atividadeFonte") as? String,
         pontos.sortedBy { it.instante })
@@ -126,13 +131,16 @@ fun atividadeDisponivel(r: ResumoCuidador, somenteCelular: Boolean = SOMENTE_DAD
 fun serieDeAtividade(r: ResumoCuidador, somenteCelular: Boolean = SOMENTE_DADOS_DO_CELULAR): List<Double?> =
     if (atividadeDisponivel(r, somenteCelular)) pontosNaGrade(r).map { it?.atividade?.media } else emptyList()
 
-/** Media de luz (lux) por intervalo. */
-fun serieDeLuz(r: ResumoCuidador): List<Double?> = pontosNaGrade(r).map { it?.luz?.media }
+/** Media de luz (lux) do celular por intervalo. */
+fun serieDeLuzDoCelular(r: ResumoCuidador): List<Double?> = pontosNaGrade(r).map { it?.luzCelular?.media }
+
+/** Media de luz (lux) do ESP32 por intervalo. */
+fun serieDeLuzDoEsp32(r: ResumoCuidador): List<Double?> = pontosNaGrade(r).map { it?.luzEsp32?.media }
 
 /** Total de alertas por intervalo, so dos tipos do celular (ou de todos, com o filtro desligado). */
 fun alertasPorIntervalo(r: ResumoCuidador, somenteCelular: Boolean = SOMENTE_DADOS_DO_CELULAR): List<Int> =
     pontosNaGrade(r).map { ponto ->
-        ponto?.alertas?.filterKeys { !somenteCelular || it in TIPOS_DE_ALERTA_DO_CELULAR }?.values?.sum() ?: 0
+        ponto?.alertas?.filterKeys { !somenteCelular || alertaDoCelular(it) }?.values?.sum() ?: 0
     }
 
 /** Faixa do eixo vertical. */
@@ -182,9 +190,9 @@ data class GraficoDoResumo(
 )
 
 /**
- * Os graficos do periodo, so das metricas que tem algum dado nele: temperatura corporal, atividade, luz e, para cada tipo
- * de alerta que ocorreu, um grafico de barras. Metrica sem nenhum valor nao entra na lista (a tela nem a menciona).
- * Com [somenteCelular], so atividade do celular, luz e alertas de luz.
+ * Os graficos do periodo, so das metricas que tem algum dado nele: temperatura corporal, batimento (simulado), atividade,
+ * luz do celular, luz do ESP32 e, para cada tipo de alerta que ocorreu, um grafico de barras. Metrica sem nenhum valor nao
+ * entra na lista (a tela nem a menciona). Com [somenteCelular], so atividade do celular, luz do celular e alertas de luz dele.
  */
 fun graficosDoResumo(r: ResumoCuidador, somenteCelular: Boolean = SOMENTE_DADOS_DO_CELULAR): List<GraficoDoResumo> {
     val saida = mutableListOf<GraficoDoResumo>()
@@ -202,22 +210,25 @@ fun graficosDoResumo(r: ResumoCuidador, somenteCelular: Boolean = SOMENTE_DADOS_
     }
 
     if (!somenteCelular) linha("temperatura", "Temperatura corporal", "°C", 1) { it.temperatura }
+    // O batimento do ESP32 e sorteado pelo firmware (nao ha sensor de pulso): o titulo diz isso na tela.
+    if (!somenteCelular) linha("batimento", "Batimento (simulado)", "bpm", 0) { it.batimento }
     if (atividadeDisponivel(r, somenteCelular)) {
         val titulo = if (r.atividadeFonte == FONTE_CELULAR) "Atividade do celular" else "Atividade do sensor (ESP32)"
         linha("atividade", titulo, "m/s²", 1) { it.atividade }
     }
-    linha("luz", "Luz ambiente", "lux", 0) { it.luz }
+    linha("luz_celular", "Luz ambiente do celular", "lux", 0) { it.luzCelular }
+    if (!somenteCelular) linha("luz_esp32", "Luz ambiente do ESP32", "lux", 0) { it.luzEsp32 }
 
     val porTipo = LinkedHashMap<String, MutableList<Int>>()
     pontos.forEachIndexed { i, ponto ->
         ponto?.alertas?.forEach { (tipo, quantidade) ->
-            if (!somenteCelular || tipo in TIPOS_DE_ALERTA_DO_CELULAR) porTipo.getOrPut(tipo) { MutableList(pontos.size) { 0 } }[i] += quantidade
+            if (!somenteCelular || alertaDoCelular(tipo)) porTipo.getOrPut(tipo) { MutableList(pontos.size) { 0 } }[i] += quantidade
         }
     }
     for ((tipo, totais) in porTipo.entries.sortedWith(compareByDescending<Map.Entry<String, MutableList<Int>>> { it.value.sum() }.thenBy { it.key })) {
         val total = totais.sum()
         if (total <= 0) continue
-        saida.add(GraficoDoResumo("alerta:$tipo", "Alertas: " + tipo.removePrefix("alerta_").replace('_', ' ').lowercase(Locale.ROOT),
+        saida.add(GraficoDoResumo("alerta:$tipo", "Alertas: " + tipoDeAlerta(tipo).replace('_', ' ').lowercase(Locale.ROOT),
             totais.map { it.toDouble() }, Escala(0.0, maxOf(totais.max(), 1).toDouble()), 0, true,
             "Total no período: $total"))
     }

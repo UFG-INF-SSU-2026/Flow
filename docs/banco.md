@@ -20,7 +20,7 @@ Sem Docker, para desenvolver: `FLOW_DB_FAKE=1 python -m borda.server` (banco em 
 
 **Certificado reemitido** (`python scripts/gerar_certificado.py --forcar`): `docker compose restart db`. O TLS não exige recriar o volume. O banco apresenta o certificado que a CA do projeto emitiu para ele (`certs/banco.crt` e `certs/banco.key`, os únicos arquivos de `certs/` que o container recebe; a chave da CA nunca é montada), e a borda o confere com `sslmode=verify-full`, confiando só em `certs/ca.crt`. Sem `banco.crt` e `banco.key` o container não sobe, e sem `ca.crt` a borda não conecta.
 
-**Atualizar um banco que já existe:** `python -m flow_db migrar` aplica `0003` a `0006` sem recriar o volume. As migrações criam os resumos **vazios**; num banco que já tinha leituras, preencha o histórico **uma vez**, antes de a retenção ter apagado qualquer coisa: `CALL refresh_continuous_aggregate('resumo_hora', NULL, NULL)` e depois o mesmo com `'resumo_dia'` (fora de transação, com o papel administrativo). Nunca repita isso depois que a retenção rodou (ver a seção Resumos contínuos).
+**Atualizar um banco que já existe:** `python -m flow_db migrar` aplica as migrações que faltam sem recriar o volume. As migrações `0003`/`0004` criam os resumos **vazios**, e a `0007` os **apaga e recria** (um agregado contínuo não ganha coluna nova): depois de migrar, rode `python -m flow_db semente camadas`, que atualiza os resumos do início do bruto que ainda existe até agora (nunca antes dele) e aplica a retenção. O que já não tem bruto (mais de 14 dias) não volta; a semente de demonstração, se usada, é refeita com `semente popular`. Nunca use `refresh_continuous_aggregate(..., NULL, NULL)` depois que a retenção rodou (ver a seção Resumos contínuos).
 
 **Banco antigo:** a migração `0001_base.sql` cria a extensão `timescaledb` e converte `leituras` em hypertable, e isso exige a imagem do TimescaleDB. Um volume criado antes, com a imagem `postgres:17` simples (ou com o esquema anterior), não serve: recrie com `docker compose down -v` e suba de novo (`scripts/preparar.sh`). Os dados de teste não são migrados, **inclusive as contas**: depois do `down -v`, recrie-as (`python -m borda.auth criar-conta`, ver `INSTRUCOES.md`).
 
@@ -31,7 +31,7 @@ Os prazos são sempre **maiores que o atraso máximo tolerado** (a restauração
 | Tabela | Prazo | Quem apaga |
 |---|---|---|
 | `leituras` | 14 dias | Política do TimescaleDB (`add_retention_policy`, migração `0002`), em segundo plano no banco. O apagamento é por pedaço (chunk) e só de pedaço inteiramente mais velho que o prazo. Os pedaços novos têm 1 dia (migração `0006`): uma leitura fica de 14 a 15 dias; os pedaços antigos, de 7 dias, valem até a retenção os apagar (14 a 21). |
-| `resumo_hora`, `resumo_dia` | 90 dias | Política própria (`add_retention_policy`, migração `0005`), também por pedaço (7 dias). **Os resumos sobrevivem ao apagamento do bruto**: é assim que há 90 dias de história com 14 dias de bruto. |
+| `resumo_hora`, `resumo_dia` | 90 dias | Política própria (`add_retention_policy`, migração `0005`, recriada na `0007`), também por pedaço (7 dias). **Os resumos sobrevivem ao apagamento do bruto**: é assim que há 90 dias de história com 14 dias de bruto. |
 | `alertas`, `confirmacoes`, `comandos_push` | 90 dias | Um passo da **própria borda** (`passo_retencao`, thread `flow-retencao`), ao subir e a cada hora, com o papel `flow_borda` (que já tem `DELETE`). É o único trabalho de fundo novo. |
 | `episodios` | 90 dias após a última atualização | O mesmo passo, **só os encerrados**: episódio aberto nunca é apagado. |
 
@@ -40,23 +40,24 @@ Os prazos são sempre **maiores que o atraso máximo tolerado** (a restauração
 
 | Recurso | O que é | Migração |
 |---|---|---|
-| `resumo_hora` | Agregado contínuo de `leituras`: por hora, usuário e fonte, **contagem, soma, mínimo e máximo** de temperatura corporal, atividade e luz (colunas `temperatura_corporal_*`, `atividade_*`, `luz_*`). A média é `soma / contagem`, calculada na consulta. | `0003` |
-| `resumo_dia` | Agregado **sobre** o de hora: o mesmo, por dia de `America/Sao_Paulo` (o dia começa 03:00 UTC). Soma das contagens e somas, menor dos mínimos, maior dos máximos. | `0004` |
-| Atualização | Um job por resumo (hora a cada 30 min, dia a cada 1 h), janela de **3 dias atrás até 1 hora atrás**. Roda como o dono do esquema; a borda não participa. | `0005` |
-| Retenção dos resumos | 90 dias, política própria. | `0005` |
+| `resumo_hora` | Agregado contínuo de `leituras`: por hora, usuário e fonte, **contagem, soma, mínimo e máximo** de temperatura corporal, batimento, atividade e luz (colunas `temperatura_corporal_*`, `batimento_*`, `atividade_*`, `luz_*`). A média é `soma / contagem`, calculada na consulta. | `0003`, recriado na `0007` |
+| `resumo_dia` | Agregado **sobre** o de hora: o mesmo, por dia de `America/Sao_Paulo` (origem fixa às 03:00 UTC). Soma das contagens e somas, menor dos mínimos, maior dos máximos. | `0004`, recriado na `0007` |
+| Atualização | Um job por resumo (hora a cada 30 min, dia a cada 1 h), janela de **3 dias atrás até 1 hora atrás**. Roda como o dono do esquema; a borda não participa. | `0005`, recriada na `0007` |
+| Retenção dos resumos | 90 dias, política própria. | `0005`, recriada na `0007` |
 | Compressão de `leituras` | Pedaços inteiramente mais velhos que 3 dias, segmentados por `user_id, fonte` e ordenados por `instante_ingestao DESC`. Continua legível por consulta comum. | `0006` |
 | Pedaço de 1 dia | Para os pedaços novos de `leituras`. Faz a compressão a partir de 3 dias e a retenção de 14 dias agirem com precisão de um dia. | `0006` |
 
-**De onde vêm as métricas** (as funções SQL `temperatura_corporal_valida`, `atividade_valida` e `luz_valida`, da migração `0003`, extraem cada uma do `payload` e devolvem `NULL` para o que não vale; um campo com o tipo errado não derruba a atualização):
+**De onde vêm as métricas** (as funções SQL `temperatura_corporal_valida` e `atividade_valida`, da migração `0003`, e `batimento_valido` e `luz_valida`, da `0007`, extraem cada uma do `payload` e devolvem `NULL` para o que não vale; um campo com o tipo errado não derruba a atualização):
 
 - Temperatura corporal: `temperaturaCorporalC` de `sinais.leitura` (wokwi), só de 30,0 a 43,0 °C, a faixa plausível da análise.
 - Atividade (aceleração dinâmica, m/s²), **sempre separada por fonte**: no wokwi, o `value` de `imobilidade.leitura`, sem os sentinelas (`-1,0` e acima de 160); no app, `|acelerometro.magnitude − 9,81|`, na faixa 0 a 160, como a análise faz.
-- Luz: `leitura_ambiente.luminosidade` do app (lux, a partir de 0).
+- Batimento (bpm): `batimentoBpm` de `sinais.leitura` (wokwi), só de 30 a 220, a faixa plausível da análise. O do ESP32 é **simulado** pelo firmware.
+- Luz (lux, a partir de 0), **sempre separada por fonte**: no app, `leitura_ambiente.luminosidade`; no wokwi, `luminosidadeLux` de `sinais.leitura`. O celular e o ESP32 ficam em lugares diferentes: a linha do resumo é por fonte e as duas nunca se misturam.
 - Nenhuma métrica lê o bloco `localizacao`. Faixas e gravidade repetem as de `analise/const.py`; um teste unitário avisa se divergirem.
 
 **Como as camadas se relacionam (o ponto mais fácil de quebrar):**
 
-- O resumo é atualizado **só dentro da janela de 3 dias**, e essa janela é **menor** que os 14 dias do bruto. Atualizar uma região em que o bruto já foi apagado faz o resumo daquela região sumir. Por isso: **nunca** `refresh_continuous_aggregate(..., NULL, NULL)` depois que a retenção rodou, e a janela da política nunca passa dos 14 dias. Um teste unitário confere a relação entre os números das migrações `0002`, `0005` e `0006`.
+- O resumo é atualizado **só dentro da janela de 3 dias**, e essa janela é **menor** que os 14 dias do bruto. Atualizar uma região em que o bruto já foi apagado faz o resumo daquela região sumir. Por isso: **nunca** `refresh_continuous_aggregate(..., NULL, NULL)` depois que a retenção rodou, e a janela da política nunca passa dos 14 dias. Um teste unitário confere a relação entre os números das migrações `0002`, `0005`, `0006` e `0007`.
 - O prazo da compressão (3 dias) também fica abaixo dos 14 dias.
 - Os pedaços internos dos resumos foram fixados em 7 dias (o padrão seria 70), senão a retenção de 90 dias deixaria o resumo viver até cerca de 160 dias.
 - Os resumos não têm leitura em tempo real (`materialized_only`): a consulta devolve só o que já foi materializado. O resumo por hora tem defasagem de até cerca de 1 h 30; o **dia em curso só aparece no resumo por dia depois que termina** (visto no teste manual: a atualização só materializa dia inteiro, e a política usa a mesma regra de janela), então a série do dia de hoje, quando precisar, sai do resumo por hora. A rota de resumo do cuidador (`docs/schemas.md`, seção 12) lê esses resumos pelo `Repo` (`serie_agregada`: reagrupa o resumo por hora com `time_bucket` na meia-noite de `America/Sao_Paulo` para 6 e 12 horas, e lê o resumo por dia para 1 dia) e conta os alertas direto da tabela `alertas` (`contar_alertas`, também com `time_bucket`); por isso, nos períodos de 30 e 90 dias, o dia em curso vem vazio até terminar.
@@ -70,7 +71,7 @@ Os prazos são sempre **maiores que o atraso máximo tolerado** (a restauração
 | Tabela | Conteúdo |
 |---|---|
 | `leituras` | **Hypertable** (por `instante_ingestao`). Uma linha por leitura aceita (fonte, `conta_id` do token, `payload` em jsonb). A chave primária é `(id, instante_ingestao)`: o TimescaleDB exige a coluna de tempo em toda chave única. |
-| `alertas` | Alertas das regras (luz inadequada, imobilidade). |
+| `alertas` | Alertas das regras (luz inadequada do celular, imobilidade, temperatura corporal alta, batimento alto ou baixo, ambiente escuro e luz acesa de madrugada no ESP32). A coluna `tipo` vai sem o prefixo `alerta_`. |
 | `confirmacoes` | Registros do ciclo de confirmação (`episodio.aberto`, `push.ack`, `confirmacao.resposta`, `episodio.encerrado`). |
 | `episodios` | Um episódio de queda por linha, com o estado e o motivo do encerramento. |
 | `comandos_push` | **Histórico** das mensagens de push (`message_id` único) e o **elo** entre a resposta do dispositivo e o episódio: é daqui que a restauração tira os `messageId` de cada episódio ao reiniciar. Não há tabela de entregas: o rastro da entrega é um log estruturado, e o `push.ack` do idoso já fica em `confirmacoes`. |
@@ -308,5 +309,5 @@ FROM pg_temp.medir('SELECT * FROM serie_do_bruto') m;
 - **Resumos com defasagem:** até cerca de 1 h 30 no de hora; o dia em curso só entra no de dia depois que termina.
 - **Dia em UTC-3 fixo:** o dia do resumo usa `America/Sao_Paulo`; se o Brasil voltar ao horário de verão, o dia passa a ter 23 ou 25 horas em parte do ano e deve ser reavaliado.
 - **Leitura em tempo real dos resumos:** não ligada; leitura de dado ainda não materializado não foi verificada.
-- **Imagem fixada:** `timescale/timescaledb:2.30.2-pg17`. A existência da tag no registro e a subida do container com ela não foram conferidas aqui (as migrações foram executadas num TimescaleDB 2.30.2 compilado sobre PostgreSQL 16).
+- **Imagem fixada:** `timescale/timescaledb:2.30.2-pg17`. A existência da tag no registro e a subida do container com ela não foram conferidas aqui (as migrações foram executadas num TimescaleDB 2.30.2 compilado sobre PostgreSQL 16 e, até a `0007`, sobre PostgreSQL 17).
 - **Backup automático:** não existe; `scripts/backup.sh` é manual.

@@ -21,8 +21,11 @@ Regras: o `user_id` e sempre dado por quem roda (nunca descoberto); nao cria con
 terminal, nunca valores de saude; os dados nunca trazem localizacao; as leituras levam `conta_id = MARCADOR` e os demais
 registros levam `"sintetico": true` em `dados`. Usa o papel da borda para gravar e o administrativo para o resto.
 
-Os dados ficam no mesmo formato dos dispositivos (leituras do Wokwi com `value` e `temperaturaCorporalC`; telemetria do app
-com `acelerometro.magnitude` e `leitura_ambiente.luminosidade`), senao os resumos nao os enxergam. Este modulo nao importa
+Os dados ficam no mesmo formato dos dispositivos (leituras do Wokwi com `value`, e `sinais.leitura` com
+`temperaturaCorporalC`, `batimentoBpm` e `luminosidadeLux`; telemetria do app com `acelerometro.magnitude` e
+`leitura_ambiente.luminosidade`), senao os resumos nao os enxergam. O ESP32 e o celular medem a luz em lugares diferentes, e
+o batimento, como o do firmware, e SIMULADO. Os alertas da semente sao os que a analise daria para essas leituras (um teste
+unitario passa os sinais da semente pela analise e compara). Este modulo nao importa
 `analise` nem `borda`: os numeros que repetem os deles estao em constantes abaixo, conferidas por um teste unitario.
 """
 import math
@@ -48,8 +51,12 @@ IDADE_MAXIMA = timedelta(days=85)
 # ---- repeticoes dos numeros da analise (analise/const.py) ----
 GRAVIDADE = 9.81
 LIMIAR_TEMPERATURA_C = 37.8
-LEITURAS_TEMPERATURA_PARA_ALERTA = 2
+LEITURAS_TEMPERATURA_PARA_ALERTA = 2      # o debounce de todas as condicoes do sinais.leitura
 LEITURAS_TEMPERATURA_PARA_REARMAR = 2
+LIMIAR_BATIMENTO_ALTO_BPM, LIMIAR_BATIMENTO_BAIXO_BPM = 120, 50
+LUX_LIMIAR_ESCURO, LUX_LIMIAR_ACESO = 50.0, 50.0
+HORA_INICIO_DIA, HORA_FIM_DIA = 8, 18
+HORA_INICIO_MADRUGADA, HORA_FIM_MADRUGADA = 23, 6
 CCT_LIMIAR_FRIO = 4500
 LEITURAS_LUZ_PARA_ALERTA = 3
 HORA_INICIO_NOITE, HORA_FIM_NOITE = 18, 6
@@ -63,8 +70,13 @@ ENTITY_ID = "idoso-simulado-01"
 SEMENTE_ALEATORIA = 42
 TAMANHO_LOTE = 500
 
-# Febres (dias atras, hora local de inicio, duracao em horas) e episodios de queda (dias atras, motivo, resultado).
+# Febres, batimento alto ou baixo e luz do ESP32 fora do normal: (dias atras, hora local de inicio, duracao em horas).
+# Episodios de queda: (dias atras, motivo, resultado).
 FEBRES = ((41, 14, 16), (5, 19, 12))
+BATIMENTOS_ALTOS = ((23, 16, 1), (4, 10, 1))
+BATIMENTOS_BAIXOS = ((61, 3, 1), (12, 2, 1))
+ESCUROS_DE_DIA = ((29, 10, 3), (7, 13, 2))
+LUZES_DE_MADRUGADA = ((47, 0, 2), (3, 23, 1))
 EPISODIOS = ((70, MOTIVO_A, "CONFIRMADO"), (52, MOTIVO_B, "EXPIRADO"), (33, MOTIVO_B, "CONFIRMADO"),
              (11, MOTIVO_A, "CONFIRMADO"), (6, MOTIVO_B, "EXPIRADO"), (2, MOTIVO_A, "CONFIRMADO"))
 
@@ -93,6 +105,27 @@ def _hora_decimal(t: datetime, meia_noite: datetime) -> float:
     return (t - meia_noite).total_seconds() / 3600
 
 
+@dataclass
+class _Condicao:
+    """O mesmo debounce da analise (regra_sinais): alerta na LEITURAS_..._PARA_ALERTA-esima leitura seguida fora, uma vez
+    por ocorrencia, e rearme depois de LEITURAS_..._PARA_REARMAR leituras normais seguidas."""
+    fora: int = 0
+    normais: int = 0
+    ativo: bool = False
+
+    def confirma(self, presente: bool) -> bool:
+        if not presente:
+            self.fora, self.normais = 0, self.normais + 1
+            if self.ativo and self.normais >= LEITURAS_TEMPERATURA_PARA_REARMAR:
+                self.ativo = False
+            return False
+        self.normais, self.fora = 0, self.fora + 1
+        if self.ativo or self.fora < LEITURAS_TEMPERATURA_PARA_ALERTA:
+            return False
+        self.ativo = True
+        return True
+
+
 # ===========================================================================
 # Gerador (puro: sem banco, sem relogio; `agora` entra por parametro)
 # ===========================================================================
@@ -111,7 +144,17 @@ def gerar(user_id: int, device_wokwi: str, device_app: str, agora: datetime, sem
     meia_noite_de = lambda d: datetime(d.year, d.month, d.day, tzinfo=FUSO_LOCAL).astimezone(timezone.utc)  # noqa: E731
     inicio = meia_noite_de(hoje - timedelta(days=DIAS))
     s = Semente()
-    febres = [(meia_noite_de(hoje - timedelta(days=d)) + timedelta(hours=h), timedelta(hours=dur)) for d, h, dur in FEBRES]
+    def janelas(definicao):
+        return [(meia_noite_de(hoje - timedelta(days=d)) + timedelta(hours=h), timedelta(hours=dur)) for d, h, dur in definicao]
+
+    def dentro(t, lista):
+        return any(ini <= t < ini + dur for ini, dur in lista)
+
+    febres = janelas(FEBRES)
+    altos, baixos = janelas(BATIMENTOS_ALTOS), janelas(BATIMENTOS_BAIXOS)
+    escuros, madrugadas_acesas = janelas(ESCUROS_DE_DIA), janelas(LUZES_DE_MADRUGADA)
+    condicoes = {tipo: _Condicao() for tipo in ("alerta_batimento_alto", "alerta_batimento_baixo", "alerta_ambiente_escuro",
+                                                "alerta_luz_acesa_de_madrugada")}
 
     seq = 0
     temp_fora = temp_normal = 0
@@ -151,7 +194,8 @@ def gerar(user_id: int, device_wokwi: str, device_app: str, agora: datetime, sem
                                  "luminosidade": lux, "cct": cct, "seq_num": seq_app}}, origem=t)
 
     def alerta(t, device, tipo, dados):
-        s.alertas.append({"instante": t, "user_id": user_id, "device_id": device, "tipo": tipo,
+        # Na coluna `tipo` vai sem o prefixo "alerta_", como a analise grava; o prefixo fica so em `dados`.
+        s.alertas.append({"instante": t, "user_id": user_id, "device_id": device, "tipo": tipo.removeprefix("alerta_"),
                           "mensagem": dados["mensagem"], "dados": {**dados, "sintetico": True},
                           "episodio_id": None, "schema_version": SCHEMA_VERSION})
 
@@ -189,7 +233,51 @@ def gerar(user_id: int, device_wokwi: str, device_app: str, agora: datetime, sem
                     fase = (t - ini) / dur
                     temp = min(max(37.9 + 0.5 * math.sin(math.pi * fase) + 0.1 * ruido[3], 37.9), 39.0)
             temp = round(temp, 1)
-            seq_t = evento_wokwi(t, "sinais.leitura", {"temperaturaCorporalC": temp})
+
+            # batimento SIMULADO (como o do firmware): repouso com ritmo dia/noite e alguns episodios fora dos limiares
+            if dentro(t, altos):
+                bpm = min(max(124 + 3 * abs(ruido[6]), 121), 130)
+            elif dentro(t, baixos):
+                bpm = min(max(46 - 2 * abs(ruido[6]), 41), 49)
+            else:
+                bpm = min(max((76 + 6 * math.sin(2 * math.pi * (h - 9) / 24) if acordado else 62) + 3 * ruido[6], 53), 110)
+            bpm = int(round(bpm))
+
+            # luz do ESP32 (outro comodo, nao o do celular): claro de dia, escuro de madrugada, e alguns episodios
+            if dentro(t, escuros):
+                lux_e = min(max(18 + 6 * ruido[7], 3), 40)
+            elif dentro(t, madrugadas_acesas):
+                lux_e = max(220 + 25 * ruido[7], 90)
+            elif HORA_INICIO_DIA <= h < HORA_FIM_DIA:
+                lux_e = max(190 + 110 * math.sin(math.pi * (h - 8) / 10) + 20 * ruido[7], 70)
+            elif h >= HORA_INICIO_MADRUGADA or h < HORA_FIM_MADRUGADA:
+                lux_e = min(abs(1.5 * ruido[7]), 10)
+            else:
+                lux_e = max(85 + 15 * ruido[7], 20)
+            lux_e = round(lux_e, 2)
+
+            seq_t = evento_wokwi(t, "sinais.leitura", {"temperaturaCorporalC": temp, "batimentoBpm": bpm,
+                                                       "luminosidadeLux": lux_e})
+            hora_local = int(h)
+            de_dia = HORA_INICIO_DIA <= hora_local < HORA_FIM_DIA
+            de_madrugada = hora_local >= HORA_INICIO_MADRUGADA or hora_local < HORA_FIM_MADRUGADA
+            base = {"deviceId": device_wokwi, "eventTimeMs": ms(t), "sequence": seq_t}
+            if condicoes["alerta_batimento_alto"].confirma(bpm > LIMIAR_BATIMENTO_ALTO_BPM):
+                alerta(t, device_wokwi, "alerta_batimento_alto", {
+                    "tipo": "alerta_batimento_alto", **base, "batimentoBpm": bpm, "limiarBpm": LIMIAR_BATIMENTO_ALTO_BPM,
+                    "mensagem": "Batimento acima do limite"})
+            if condicoes["alerta_batimento_baixo"].confirma(bpm < LIMIAR_BATIMENTO_BAIXO_BPM):
+                alerta(t, device_wokwi, "alerta_batimento_baixo", {
+                    "tipo": "alerta_batimento_baixo", **base, "batimentoBpm": bpm, "limiarBpm": LIMIAR_BATIMENTO_BAIXO_BPM,
+                    "mensagem": "Batimento abaixo do limite"})
+            if condicoes["alerta_ambiente_escuro"].confirma(de_dia and lux_e < LUX_LIMIAR_ESCURO):
+                alerta(t, device_wokwi, "alerta_ambiente_escuro", {
+                    "tipo": "alerta_ambiente_escuro", **base, "luminosidadeLux": lux_e, "limiarLux": LUX_LIMIAR_ESCURO,
+                    "horaLocal": hora_local, "mensagem": "Ambiente escuro durante o dia (sensor do ESP32)"})
+            if condicoes["alerta_luz_acesa_de_madrugada"].confirma(de_madrugada and lux_e > LUX_LIMIAR_ACESO):
+                alerta(t, device_wokwi, "alerta_luz_acesa_de_madrugada", {
+                    "tipo": "alerta_luz_acesa_de_madrugada", **base, "luminosidadeLux": lux_e, "limiarLux": LUX_LIMIAR_ACESO,
+                    "horaLocal": hora_local, "mensagem": "Luz acesa de madrugada (sensor do ESP32)"})
             if temp >= LIMIAR_TEMPERATURA_C:
                 temp_fora, temp_normal = temp_fora + 1, 0
             else:

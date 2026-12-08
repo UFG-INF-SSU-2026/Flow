@@ -171,8 +171,9 @@ def _regra_de_imobilidade(estado: EstadoRegras, leitura: Leitura, payload: dict,
 
 
 def _regra_de_sinais(estado: EstadoRegras, leitura: Leitura, payload: dict, d: Decisoes) -> None:
-    """Sinais vitais: sinais.leitura -> validacao -> faixa plausivel -> deduplicacao -> regra de temperatura corporal ->
-    alerta. Nao alimenta a imobilidade, o resumo de estado nem a queda. Nenhum log traz o valor da temperatura."""
+    """Sinais vitais e luz do ESP32: sinais.leitura -> validacao -> faixa plausivel -> deduplicacao -> regras de temperatura
+    corporal, de batimento e de luz ambiente -> alertas. Nao alimenta a imobilidade, o resumo de estado nem a queda. Nenhum
+    log traz valor de sinal vital."""
     erros = contratos.validar("wokwi-sinais", payload)
     if erros:
         print(f"  [sinais] evento descartado (estrutura invalida): {'; '.join(erros[:3])}")
@@ -188,10 +189,15 @@ def _regra_de_sinais(estado: EstadoRegras, leitura: Leitura, payload: dict, d: D
         print(f"  [sinais] evento descartado (duplicado/atrasado, sequence={payload.get('sequence')})")
         d.descartes.append(Descarte(leitura.user_id, leitura.device_id, DESCARTE_DUPLICADA, "sinais"))
         return
-    alerta = regra_sinais.avaliar_regra(leitura.user_id, payload, estado=estado.sinais)
-    if alerta is not None:
+    alertas = (regra_sinais.avaliar_regra(leitura.user_id, payload, estado=estado.sinais),
+               regra_sinais.avaliar_batimento(leitura.user_id, payload, estado=estado.sinais),
+               regra_sinais.avaliar_luz_ambiente(leitura.user_id, payload, leitura.instante, estado=estado.sinais))
+    for alerta in alertas:
+        if alerta is None:
+            continue
         print(f"  [sinais] alerta emitido ({alerta['tipo']}) deviceId={leitura.device_id}")
-        d.alertas.append(Alerta(leitura.user_id, leitura.device_id, "temperatura_corporal_alta", alerta,
+        # Na tabela `alertas` o tipo vai sem o prefixo "alerta_", como os de luz e imobilidade.
+        d.alertas.append(Alerta(leitura.user_id, leitura.device_id, alerta["tipo"].removeprefix("alerta_"), alerta,
                                 const_comum.SCHEMA_VERSION_WOKWI, leitura.instante))
 
 

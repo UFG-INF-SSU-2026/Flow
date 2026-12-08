@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "flow/alerta-luz-ambiente",
+  "title": "Alerta de luz ambiente do ESP32: escuro de dia ou acesa de madrugada (payload da tabela alertas)",
+  "type": "object",
+  "required": [
+    "tipo",
+    "deviceId",
+    "eventTimeMs",
+    "sequence",
+    "luminosidadeLux",
+    "limiarLux",
+    "horaLocal",
+    "mensagem"
+  ],
+  "properties": {
+    "tipo": {
+      "enum": [
+        "alerta_ambiente_escuro",
+        "alerta_luz_acesa_de_madrugada"
+      ]
+    },
+    "deviceId": {
+      "type": "string"
+    },
+    "eventTimeMs": {
+      "type": "number"
+    },
+    "sequence": {
+      "type": "integer"
+    },
+    "luminosidadeLux": {
+      "type": "number"
+    },
+    "limiarLux": {
+      "type": "number"
+    },
+    "horaLocal": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 23
+    },
+    "mensagem": {
+      "type": "string"
+    }
+  }
+}

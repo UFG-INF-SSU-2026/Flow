@@ -1222,6 +1222,16 @@
         "eventTimeMs": 42000,
         "sequence": 42,
         "temperaturaCorporalC": 38
+      },
+      "com_batimento_e_luz": {
+        "eventType": "sinais.leitura",
+        "deviceId": "bridge-dev",
+        "entityId": "idoso-sim",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "temperaturaCorporalC": 36.6,
+        "batimentoBpm": 79,
+        "luminosidadeLux": 299.88
       }
     },
     "invalidos": {
@@ -1277,6 +1287,24 @@
         "eventTimeMs": 42000,
         "sequence": 42,
         "temperaturaCorporalC": 36.6
+      },
+      "batimento_nao_inteiro": {
+        "eventType": "sinais.leitura",
+        "deviceId": "bridge-dev",
+        "entityId": "idoso-sim",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "temperaturaCorporalC": 36.6,
+        "batimentoBpm": 79.5
+      },
+      "luz_texto": {
+        "eventType": "sinais.leitura",
+        "deviceId": "bridge-dev",
+        "entityId": "idoso-sim",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "temperaturaCorporalC": 36.6,
+        "luminosidadeLux": "300"
       }
     }
   },
@@ -1317,6 +1345,102 @@
         "sequence": 42,
         "temperaturaCorporalC": 38.2,
         "limiarC": 37.8
+      }
+    }
+  },
+  "alerta-batimento": {
+    "validos": {
+      "alto": {
+        "tipo": "alerta_batimento_alto",
+        "deviceId": "bridge-dev",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "batimentoBpm": 125,
+        "limiarBpm": 120,
+        "mensagem": "Batimento acima do limite"
+      },
+      "baixo": {
+        "tipo": "alerta_batimento_baixo",
+        "deviceId": "bridge-dev",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "batimentoBpm": 45,
+        "limiarBpm": 50,
+        "mensagem": "Batimento abaixo do limite"
+      }
+    },
+    "invalidos": {
+      "sem_limiarBpm": {
+        "tipo": "alerta_batimento_alto",
+        "deviceId": "bridge-dev",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "batimentoBpm": 125,
+        "mensagem": "Batimento acima do limite"
+      },
+      "tipo_errado": {
+        "tipo": "alerta_temperatura_corporal_alta",
+        "deviceId": "bridge-dev",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "batimentoBpm": 125,
+        "limiarBpm": 120,
+        "mensagem": "Batimento acima do limite"
+      }
+    }
+  },
+  "alerta-luz-ambiente": {
+    "validos": {
+      "escuro": {
+        "tipo": "alerta_ambiente_escuro",
+        "deviceId": "bridge-dev",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "luminosidadeLux": 12.5,
+        "limiarLux": 50.0,
+        "horaLocal": 14,
+        "mensagem": "Ambiente escuro durante o dia (sensor do ESP32)"
+      },
+      "madrugada": {
+        "tipo": "alerta_luz_acesa_de_madrugada",
+        "deviceId": "bridge-dev",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "luminosidadeLux": 300.0,
+        "limiarLux": 50.0,
+        "horaLocal": 2,
+        "mensagem": "Luz acesa de madrugada (sensor do ESP32)"
+      }
+    },
+    "invalidos": {
+      "sem_hora": {
+        "tipo": "alerta_ambiente_escuro",
+        "deviceId": "bridge-dev",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "luminosidadeLux": 12.5,
+        "limiarLux": 50.0,
+        "mensagem": "Ambiente escuro durante o dia (sensor do ESP32)"
+      },
+      "hora_fora": {
+        "tipo": "alerta_ambiente_escuro",
+        "deviceId": "bridge-dev",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "luminosidadeLux": 12.5,
+        "limiarLux": 50.0,
+        "horaLocal": 24,
+        "mensagem": "Ambiente escuro durante o dia (sensor do ESP32)"
+      },
+      "tipo_errado": {
+        "tipo": "alerta_luz_inadequada",
+        "deviceId": "bridge-dev",
+        "eventTimeMs": 42000,
+        "sequence": 42,
+        "luminosidadeLux": 12.5,
+        "limiarLux": 50.0,
+        "horaLocal": 14,
+        "mensagem": "Ambiente escuro durante o dia (sensor do ESP32)"
       }
     }
   }

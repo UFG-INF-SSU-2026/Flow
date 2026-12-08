@@ -30,11 +30,11 @@ flowchart LR
 
 | Etapa | O que acontece |
 | --- | --- |
-| **Produtores** | O app envia a cada segundo acelerômetro, luz/temperatura de cor e localização; o ESP32 envia o acelerômetro e a decisão da sua máquina de imobilidade. Os dois estão ligados à mesma pessoa pela conta. |
-| **Decisão** | A análise funde as duas fontes e decide: **queda provável** (impacto seguido de imobilidade), **imobilidade prolongada** e **luz fria à noite**. As regras têm estado e tempo: janelas, prazos, deduplicação e descarte de dado atrasado. |
-| **Mudança de contexto** | Dia/noite muda a regra de luz; movimento/repouso muda o estado de imobilidade e de queda. |
+| **Produtores** | O app envia a cada segundo acelerômetro, luz/temperatura de cor e localização; o ESP32 envia o acelerômetro, a decisão da sua máquina de imobilidade e, a cada 3 s, a temperatura corporal (NTC), a luz do ambiente (LDR) e um batimento **simulado**. Os dois estão ligados à mesma pessoa pela conta. |
+| **Decisão** | A análise funde as duas fontes e decide: **queda provável** (impacto seguido de imobilidade), **imobilidade prolongada**, **luz fria à noite** (celular), **temperatura corporal alta**, **batimento alto ou baixo** e **ambiente escuro de dia ou luz acesa de madrugada** (ESP32). As regras têm estado e tempo: janelas, prazos, deduplicação e descarte de dado atrasado. |
+| **Mudança de contexto** | Dia/noite muda as regras de luz (do celular e do ESP32); movimento/repouso muda o estado de imobilidade e de queda. |
 | **Resposta (atuadores)** | No celular: alarme, vibração, lanterna, voz e notificação com o botão **Estou bem**. No ESP32: buzzer e LEDs, com o botão **Estou bem**. A resposta (ou a falta dela, no prazo) é gravada e encerra o episódio. |
-| **Cuidador** | Vê, no mesmo app, a última comunicação de cada dispositivo, o episódio em aberto e o histórico de alertas e confirmações. |
+| **Cuidador** | Vê, no mesmo app, os últimos sinais do ESP32, a última comunicação de cada dispositivo, o episódio em aberto, o histórico de alertas e confirmações e os resumos do período em gráficos (até 90 dias). |
 | **Persistência** | Leituras, alertas, confirmações, episódios, contas e sessões no PostgreSQL com TimescaleDB (leituras numa hypertable). |
 | **Segurança** | TLS em todas as pontas com CA própria, certificado de cliente emitido pelo servidor para cada dispositivo, login com tokens, autorização por papel e por pessoa, e segredos fora do Git. |
 

@@ -39,7 +39,31 @@ def test_estado_do_proprio_idoso(cli, cuidador, historico_do_usuario_1):
     assert [c["deviceId"] for c in e["comunicacoes"]] == ["cel1"]
     assert e["episodioAberto"]["episodioId"] == "e1"
     assert [a["mensagem"] for a in e["alertas"]] == ["luz inadequada"]
+    assert e["ultimosSinais"] is None                                       # nenhum sinais.leitura
     assert "latitude" not in r.get_data(as_text=True) and "latitude" not in str(e)
+
+
+def test_estado_traz_os_ultimos_sinais_validos(cli, cuidador, banco):
+    agora = tempo.agora_utc()
+    def sinal(segundos, **payload):
+        return {"instante_ingestao": agora - timedelta(seconds=segundos), "user_id": 1, "device_id": "bridge-dev",
+                "fonte": "wokwi", "tipo_evento": "sinais.leitura", "schema_version": 3, "instante_origem": None,
+                "conta_id": "bridge1", "payload": payload}
+    banco.gravar_leituras([sinal(9, temperaturaCorporalC=36.6, batimentoBpm=70, luminosidadeLux=300.0),
+                           sinal(6, temperaturaCorporalC=37.1, batimentoBpm=88, luminosidadeLux=280.0),
+                           sinal(3, temperaturaCorporalC=99.0, batimentoBpm=999)])       # o mais novo nao vale: fica o anterior
+    e = cli.corpo(cli.get("/cuidador/1/estado", cuidador))
+    assert e["ultimosSinais"] == {"instante": (agora - timedelta(seconds=6)).isoformat(), "temperaturaCorporalC": 37.1,
+                                  "batimentoBpm": 88}
+
+
+def test_estado_sem_batimento_traz_so_a_temperatura(cli, cuidador, banco):
+    agora = tempo.agora_utc()
+    banco.gravar_leituras([{"instante_ingestao": agora, "user_id": 1, "device_id": "bridge-dev", "fonte": "wokwi",
+                            "tipo_evento": "sinais.leitura", "schema_version": 3, "instante_origem": None, "conta_id": None,
+                            "payload": {"temperaturaCorporalC": 36.8}}])
+    s = cli.corpo(cli.get("/cuidador/1/estado", cuidador))["ultimosSinais"]
+    assert (s["temperaturaCorporalC"], s["batimentoBpm"]) == (36.8, None)
 
 
 def test_historico_do_proprio_idoso(cli, cuidador, historico_do_usuario_1):
@@ -69,7 +93,7 @@ def test_banco_fora_da_503(cli, cuidador, monkeypatch):
 
 # ---------------------------------------------------------------- resumo
 PERIODOS = const_borda.PERIODOS_RESUMO_CUIDADOR
-CHAVES_DO_PONTO = {"instante", "atividade", "temperaturaCorporal", "luz", "alertas"}
+CHAVES_DO_PONTO = {"instante", "atividade", "temperaturaCorporal", "batimento", "luzApp", "luzWokwi", "alertas"}
 CHAVES_DA_MEDIDA = {"min", "media", "max"}
 
 
@@ -92,8 +116,9 @@ def _do_celular(instante, user_id=1, magnitude=12.81, luminosidade=120.0):
                                                     "localizacao": {"latitude": -16.6, "longitude": -49.2}}, user_id)
 
 
-def _do_esp32(instante, temperatura=36.5, atividade=1.5, user_id=1):
-    return [_leitura(instante, "wokwi", "sinais.leitura", {"temperaturaCorporalC": temperatura}, user_id),
+def _do_esp32(instante, temperatura=36.5, atividade=1.5, user_id=1, batimento=72, lux=300.0):
+    sinais = {"temperaturaCorporalC": temperatura, "batimentoBpm": batimento, "luminosidadeLux": lux}
+    return [_leitura(instante, "wokwi", "sinais.leitura", {k: v for k, v in sinais.items() if v is not None}, user_id),
             _leitura(instante, "wokwi", "imobilidade.leitura", {"value": atividade}, user_id)]
 
 
@@ -118,9 +143,10 @@ def test_resumo_de_7_dias_completo_com_atividade_do_celular(cli, cuidador, banco
     assert (r["inicio"], r["fim"]) == (grade[0].isoformat(), (grade[-1] + timedelta(hours=6)).isoformat())
     for p in r["pontos"]:
         assert set(p) == CHAVES_DO_PONTO and p["alertas"] == {}
-        assert all(set(p[m]) == CHAVES_DA_MEDIDA for m in ("atividade", "temperaturaCorporal", "luz"))
+        assert all(set(p[m]) == CHAVES_DA_MEDIDA for m in ("atividade", "temperaturaCorporal", "batimento", "luzApp", "luzWokwi"))
         assert p["atividade"]["media"] == pytest.approx(3.0)             # a do celular (|12,81 - 9,81|), nao a do ESP32 (1,5)
-        assert p["temperaturaCorporal"]["media"] == 36.5 and p["luz"]["media"] == 120.0
+        assert p["temperaturaCorporal"]["media"] == 36.5 and p["batimento"]["media"] == 72
+        assert p["luzApp"]["media"] == 120.0 and p["luzWokwi"]["media"] == 300.0     # cada lugar no seu campo, sem misturar
 
 
 def test_resumo_de_15_dias_com_buracos_traz_todos_os_buckets_com_nulos(cli, cuidador, banco, relogio):
@@ -131,14 +157,15 @@ def test_resumo_de_15_dias_com_buracos_traz_todos_os_buckets_com_nulos(cli, cuid
     assert r["bucketSegundos"] == 43200 and len(r["pontos"]) == 30
     for b, p in zip(grade, r["pontos"]):
         assert p["instante"] == b.isoformat()
-        assert (p["atividade"] is None and p["luz"] is None) == (b in sem_dado) and p["temperaturaCorporal"] is None
+        assert (p["atividade"] is None and p["luzApp"] is None) == (b in sem_dado)
+        assert p["temperaturaCorporal"] is None and p["batimento"] is None and p["luzWokwi"] is None
 
 
 def test_resumo_de_90_dias_sem_nenhum_dado(cli, cuidador, relogio):
     r = _resumo(cli, cuidador, "90d")
     assert r["bucketSegundos"] == 86400 and len(r["pontos"]) == 90 and r["atividadeFonte"] is None
-    assert all(p["atividade"] is None and p["temperaturaCorporal"] is None and p["luz"] is None and p["alertas"] == {}
-               for p in r["pontos"])
+    assert all(p["atividade"] is None and p["temperaturaCorporal"] is None and p["batimento"] is None
+               and p["luzApp"] is None and p["luzWokwi"] is None and p["alertas"] == {} for p in r["pontos"])
 
 
 @pytest.mark.parametrize("periodo, pontos", [("30d", 30), ("90d", 90)])
@@ -148,7 +175,7 @@ def test_resumo_de_um_dia_por_ponto_segue_o_dia_de_sao_paulo(cli, cuidador, banc
     r = _resumo(cli, cuidador, periodo)
     assert len(r["pontos"]) == pontos and grade[-1].isoformat().endswith("03:00:00+00:00")
     assert [p["instante"] for p in r["pontos"]] == [b.isoformat() for b in grade]
-    assert r["pontos"][-1]["luz"]["media"] == 120.0 and r["pontos"][-2]["luz"] is None
+    assert r["pontos"][-1]["luzApp"]["media"] == 120.0 and r["pontos"][-2]["luzApp"] is None
 
 
 def test_resumo_so_com_dados_do_esp32(cli, cuidador, banco, relogio):
@@ -156,15 +183,32 @@ def test_resumo_so_com_dados_do_esp32(cli, cuidador, banco, relogio):
     banco.gravar_leituras([l for b in grade for l in _do_esp32(b)])
     r = _resumo(cli, cuidador)
     assert r["atividadeFonte"] == "wokwi"
-    assert all(p["luz"] is None and p["atividade"]["media"] == 1.5 and p["temperaturaCorporal"]["media"] == 36.5
-               for p in r["pontos"])
+    assert all(p["luzApp"] is None and p["luzWokwi"]["media"] == 300.0 and p["atividade"]["media"] == 1.5
+               and p["temperaturaCorporal"]["media"] == 36.5 and p["batimento"]["media"] == 72 for p in r["pontos"])
+
+
+def test_resumo_luz_do_celular_e_do_esp32_nunca_se_misturam(cli, cuidador, banco, relogio):
+    b = _grade("7d")[2]
+    banco.gravar_leituras([_do_celular(b, luminosidade=10.0), _do_celular(b, luminosidade=30.0),
+                           *_do_esp32(b, lux=500.0), *_do_esp32(b, lux=700.0, batimento=None)])
+    p = _resumo(cli, cuidador)["pontos"][2]
+    assert p["luzApp"] == {"min": 10.0, "media": 20.0, "max": 30.0}
+    assert p["luzWokwi"] == {"min": 500.0, "media": 600.0, "max": 700.0}
+    assert p["batimento"] == {"min": 72, "media": 72, "max": 72}                       # o evento sem batimento nao conta
+
+
+def test_resumo_ignora_batimento_e_luz_invalidos(cli, cuidador, banco, relogio):
+    b = _grade("7d")[1]
+    banco.gravar_leituras([*_do_esp32(b, batimento=25, lux=-1.0), *_do_esp32(b, batimento=221), *_do_esp32(b, batimento=80)])
+    p = _resumo(cli, cuidador)["pontos"][1]
+    assert p["batimento"] == {"min": 80, "media": 80, "max": 80} and p["luzWokwi"]["min"] == 300.0
 
 
 def test_resumo_celular_so_com_luz_nao_toma_o_lugar_da_atividade_do_esp32(cli, cuidador, banco, relogio):
     b = _grade("7d")[5]
     banco.gravar_leituras([_leitura(b, "app", "telemetria", {"leitura_ambiente": {"luminosidade": 80.0}}), *_do_esp32(b)])
     r = _resumo(cli, cuidador)
-    assert r["atividadeFonte"] == "wokwi" and r["pontos"][5]["atividade"]["media"] == 1.5 and r["pontos"][5]["luz"]["media"] == 80.0
+    assert r["atividadeFonte"] == "wokwi" and r["pontos"][5]["atividade"]["media"] == 1.5 and r["pontos"][5]["luzApp"]["media"] == 80.0
 
 
 def test_resumo_alertas_no_mesmo_bucket_da_serie(cli, cuidador, banco, relogio):
@@ -192,7 +236,7 @@ def test_resumo_so_devolve_a_pessoa_do_token(cli, cuidador, banco, relogio):
     banco.gravar_leituras([_do_celular(b, luminosidade=100.0), _do_celular(b, user_id=2, luminosidade=999.0)])
     banco.gravar_alerta(_alerta(b, "alerta_luz_inadequada", user_id=2))
     r = _resumo(cli, cuidador)
-    assert r["userId"] == 1 and r["pontos"][0]["luz"]["max"] == 100.0 and r["pontos"][0]["alertas"] == {}
+    assert r["userId"] == 1 and r["pontos"][0]["luzApp"]["max"] == 100.0 and r["pontos"][0]["alertas"] == {}
     recusa = cli.get("/cuidador/2/resumo?periodo=7d", cuidador)
     assert recusa.status_code == 403 and recusa.get_json()["codigo"] == "fora_de_escopo"
     assert "999" not in recusa.get_data(as_text=True)

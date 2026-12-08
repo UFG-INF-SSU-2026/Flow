@@ -67,14 +67,37 @@ def test_nenhum_episodio_aberto_e_ha_resultados_variados(s):
         assert ("confirmacao.resposta" in tipos) == (e["motivo_encerramento"] == "CONFIRMADO")
 
 
-def test_alertas_dos_tres_tipos_e_das_regras(s):
-    assert {a["tipo"] for a in s.alertas} == {"alerta_temperatura_corporal_alta", "alerta_luz_inadequada", "alerta_imobilidade"}
+def test_alertas_de_todos_os_tipos_e_das_regras(s):
+    # Na coluna `tipo`, sem o prefixo "alerta_" (como a analise grava); com ele, so em `dados`.
+    assert {a["tipo"] for a in s.alertas} == {"temperatura_corporal_alta", "luz_inadequada", "imobilidade", "batimento_alto",
+                                              "batimento_baixo", "ambiente_escuro", "luz_acesa_de_madrugada"}
     for a in s.alertas:
         assert a["mensagem"] == a["dados"]["mensagem"] and a["schema_version"] == semente.SCHEMA_VERSION
-    febre = [a for a in s.alertas if a["tipo"] == "alerta_temperatura_corporal_alta"]
+        assert a["dados"]["tipo"] == "alerta_" + a["tipo"]
+    febre = [a for a in s.alertas if a["tipo"] == "temperatura_corporal_alta"]
     assert len(febre) == len(semente.FEBRES)
     assert all(a["dados"]["temperaturaCorporalC"] >= c_analise.TEMPERATURA_CORPORAL_LIMIAR_C for a in febre)
     assert all(a["mensagem"] == "Temperatura corporal acima do limite" for a in febre)    # frase sem numero
+
+
+@pytest.mark.parametrize("passos", [(600, 3600), (semente.PASSO_DENSO_S, semente.PASSO_ESPARSO_S)])
+def test_os_alertas_dos_sinais_sao_os_que_a_analise_daria(passos):
+    """Os sinais.leitura da semente passam pela analise de verdade: os alertas de temperatura corporal, batimento e luz do
+    ESP32 que ela emite sao exatamente os que a semente gravou (mesmo tipo, mesmo instante, mesmos dados)."""
+    from analise import nucleo
+    from comum import const as c_comum
+    gerada = semente.gerar(**{**PARAMS, "passo_denso_s": passos[0], "passo_esparso_s": passos[1]})
+    sinais = [nucleo.Leitura(l["instante_ingestao"], l["user_id"], l["device_id"], "wokwi",
+                             {k: v for k, v in l["payload"].items() if k not in ("user_id", "source")}, c_comum.SCHEMA_VERSION_WOKWI)
+              for l in gerada.leituras if l["tipo_evento"] == "sinais.leitura"]
+    decisoes = nucleo.processar_lote(nucleo.novo_estado(), sinais)
+    assert decisoes.descartes == []
+    da_analise = sorted((a.instante, a.tipo, a.dados["sequence"]) for a in decisoes.alertas)
+    da_semente = sorted((a["instante"], a["tipo"], a["dados"]["sequence"]) for a in gerada.alertas
+                        if a["tipo"] not in ("imobilidade", "luz_inadequada"))
+    assert da_analise == da_semente
+    assert {tipo for _, tipo, _ in da_analise} == {"temperatura_corporal_alta", "batimento_alto", "batimento_baixo",
+                                                   "ambiente_escuro", "luz_acesa_de_madrugada"}
 
 
 def test_formato_dos_dispositivos(s):
@@ -85,6 +108,8 @@ def test_formato_dos_dispositivos(s):
         if l["tipo_evento"] == "sinais.leitura":
             assert isinstance(p["temperaturaCorporalC"], float) and c_analise.TEMPERATURA_CORPORAL_MIN_C <= p["temperaturaCorporalC"] <= c_analise.TEMPERATURA_CORPORAL_MAX_C
             assert not {"value", "unit", "state"} & set(p)
+            assert isinstance(p["batimentoBpm"], int) and 40 <= p["batimentoBpm"] <= 130          # a faixa do firmware
+            assert isinstance(p["luminosidadeLux"], float) and p["luminosidadeLux"] >= 0
         elif l["tipo_evento"] == "imobilidade.leitura":
             assert isinstance(p["value"], float) and (p["value"] == -1.0 or 0 <= p["value"] <= c_analise.ACEL_MAX_PLAUSIVEL)
             assert p["eventType"] == "imobilidade.leitura" and p["deviceId"] == l["device_id"]
@@ -116,6 +141,13 @@ def test_numeros_repetidos_batem_com_a_analise_e_a_borda():
     assert semente.LIMIAR_TEMPERATURA_C == c_analise.TEMPERATURA_CORPORAL_LIMIAR_C
     assert semente.LEITURAS_TEMPERATURA_PARA_ALERTA == c_analise.LEITURAS_SINAIS_PARA_ALERTA
     assert semente.LEITURAS_TEMPERATURA_PARA_REARMAR == c_analise.LEITURAS_SINAIS_PARA_REARMAR
+    assert (semente.LIMIAR_BATIMENTO_ALTO_BPM, semente.LIMIAR_BATIMENTO_BAIXO_BPM) == (
+        c_analise.BATIMENTO_LIMIAR_ALTO_BPM, c_analise.BATIMENTO_LIMIAR_BAIXO_BPM)
+    assert (semente.LUX_LIMIAR_ESCURO, semente.LUX_LIMIAR_ACESO) == (c_analise.LUX_LIMIAR_ESCURO, c_analise.LUX_LIMIAR_ACESO)
+    assert (semente.HORA_INICIO_DIA, semente.HORA_FIM_DIA) == (c_analise.HORA_INICIO_DIA, c_analise.HORA_FIM_DIA)
+    assert (semente.HORA_INICIO_MADRUGADA, semente.HORA_FIM_MADRUGADA) == (
+        c_analise.HORA_INICIO_MADRUGADA, c_analise.HORA_FIM_MADRUGADA)
+    assert semente.FUSO_LOCAL.utcoffset(None) == timedelta(hours=c_analise.FUSO_LOCAL_HORAS)
     assert semente.CCT_LIMIAR_FRIO == c_analise.CCT_LIMIAR_FRIO
     assert semente.LEITURAS_LUZ_PARA_ALERTA == c_analise.LEITURAS_CONSECUTIVAS_PARA_ALERTA
     assert (semente.HORA_INICIO_NOITE, semente.HORA_FIM_NOITE) == (c_analise.HORA_INICIO_NOITE, c_analise.HORA_FIM_NOITE)

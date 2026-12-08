@@ -53,6 +53,11 @@ Esse script, que pode ser repetido sem risco:
 - coloca o IP atual do computador no certificado da borda e o reemite sozinho quando o IP muda (outra rede);
 - sobe o banco em Docker e aplica a migração.
 
+**Banco que já existia antes da migração 0007** (batimento e luz do ESP32 nos resumos): ela apaga e recria os resumos de
+hora e de dia, que voltam vazios. Depois do `preparar`, rode uma vez `python -m flow_db semente camadas`, que os refaz a
+partir do bruto que ainda existe (até 14 dias). Se o banco tinha a semente de demonstração, refaça-a com `semente popular`
+(seção 1.5).
+
 Para usar o ESP32 simulado, emita também o certificado do bridge (uma vez):
 
 ```bash
@@ -84,7 +89,7 @@ mudar, pare (Ctrl+C) e rode `scripts/preparar.sh` e `scripts/tudo.sh` de novo.
 
 As leituras brutas duram 14 dias e o relógio é o do servidor, então os períodos de 15 dias, 1 mês e 3 meses do cuidador
 ficam vazios num banco novo. Para a apresentação, um comando grava cerca de 83 dias de dados **sintéticos** (atividade,
-temperatura corporal, luz, alertas e alguns episódios de queda já encerrados) para **uma pessoa de demonstração**. Nada
+temperatura corporal, batimento, luz do celular e do ESP32, alertas e alguns episódios de queda já encerrados) para **uma pessoa de demonstração**. Nada
 roda isso sozinho: nem `preparar`, nem `tudo`, nem a subida da borda, nem os testes.
 
 1. Escolha um `user_id` reservado à demonstração (nunca o de uma pessoa real) e crie as contas dela com a CLI da seção 1.3,
@@ -121,7 +126,8 @@ python -m flow_db semente limpar --user-id 9
    o app busca sozinho o certificado da CA do servidor, faz o login e pede o seu certificado de cliente.
 3. Com uma conta **idoso** (`idoso1`): toque em **Iniciar** e aceite as permissões de notificação e localização. O app
    passa a enviar os sensores e recebe os pedidos de confirmação, inclusive com a tela apagada.
-4. Com uma conta **cuidador** (`cuidador1`): a tela do cuidador abre sozinha, com o estado e o histórico.
+4. Com uma conta **cuidador** (`cuidador1`): a tela do cuidador abre sozinha, com o estado (inclusive os últimos sinais
+   do ESP32), o histórico e os resumos do período em gráficos.
 
 O botão **Testar alerta** aciona os avisos do celular (alarme, vibração, lanterna e voz) sem depender do servidor.
 
@@ -158,7 +164,9 @@ alcança o bridge pelo gateway `wokwigw`. Instalação das dependências, detalh
 5. **Simular:** abra a pasta `sketch/` no VS Code e rode `F1` → `Wokwi: Start Simulator`. Mantenha a aba do simulador
    visível: com ela oculta, a simulação pausa.
 
-No monitor serial devem aparecer `login aceito` e `certificado emitido`.
+No monitor serial devem aparecer `login aceito` e `certificado emitido`. A cada 3 s o ESP32 envia também os sinais
+(temperatura do NTC, luz do LDR e um batimento simulado); se a Serial mostrar `sinais vitais suspensos`, leve o NTC para
+a faixa corporal (30 a 43 °C) no painel dele.
 
 ## 4. Conferir que está funcionando
 
@@ -168,6 +176,19 @@ docker compose -f SensorServer/docker-compose.yml exec -T db psql -U flow -d flo
 ```
 
 O `/health` deve mostrar `analise.estado = ok`, e a consulta deve mostrar leituras recentes de `app` e de `wokwi`.
+Para ver os sinais do ESP32 chegando (a `sequence` sobe a cada 3 s):
+
+```bash
+docker compose -f SensorServer/docker-compose.yml exec -T db psql -U flow -d flow -c "SELECT instante_ingestao, payload->>'sequence' AS sequence FROM leituras WHERE tipo_evento = 'sinais.leitura' ORDER BY id DESC LIMIT 3"
+```
+
+**Alertas dos sinais do ESP32** (todos pedem duas leituras seguidas, cerca de 6 s, e aparecem nos alertas do cuidador):
+
+- **Temperatura corporal alta:** no painel do NTC, 38 °C ou mais.
+- **Ambiente escuro de dia:** entre 8h e 18h (horário de Brasília), LDR abaixo de 50 lux.
+- **Luz acesa de madrugada:** entre 23h e 6h, LDR acima de 50 lux.
+- **Batimento alto ou baixo:** o batimento é simulado e não tem controle no painel; o firmware faz sozinho um episódio
+  alto ou baixo, em média a cada 6 minutos (o intervalo é aleatório), e cada um gera o alerta.
 
 **Simular uma queda:**
 
@@ -207,5 +228,6 @@ O teste do firmware no PC está em `sketch/host_test/README.md`. O que cada suí
 | Login recusado com `429` | Várias senhas erradas seguidas: espere 15 minutos |
 | O Wokwi mostra `login nao aceito (HTTP -1)` | `wokwigw` parado, bridge parado ou certificado do bridge sem `host.wokwi.internal` (seção 1.2) |
 | O pedido de confirmação não abre de novo logo depois de um teste | Intervalo mínimo de 10 s entre episódios |
+| O ESP32 está online, mas não chegam `sinais.leitura` | NTC fora de 30 a 43 °C (a Serial avisa `sinais vitais suspensos`), aba do simulador oculta, ou firmware não recompilado |
 
 Lista completa em [`docs/operacao.md`](docs/operacao.md#problemas-comuns).

@@ -392,17 +392,37 @@ int main() {
           "LDR: 0 V e 100000 lux saturam no teto; 3,3 V e escuro total (0 lux); nunca NaN");
     { bool volta = true; for (double l : {0.5, 2.0, 25.0, 100.0, 750.0, 3000.0, 9000.0}) if (!perto(ldrParaLux(adcDeLux(l)) / l, 1.0, 0.03)) volta = false;
       CHECK(volta, "LDR: ida e volta (lux -> ADC -> lux) fica a menos de 3 %"); }
-    // --- batimento simulado: sempre dentro dos limites, passo curto, e nao constante ---
-    { bpmAtual = BPM_INICIAL; g_random_fixo = BPM_PASSO; for (int i = 0; i < 100; i++) batimentoSimulado();
-      CHECK(bpmAtual == BPM_MAX, "batimento: subindo sempre, trava no limite superior");
-      g_random_fixo = -BPM_PASSO; for (int i = 0; i < 100; i++) batimentoSimulado();
-      CHECK(bpmAtual == BPM_MIN, "batimento: descendo sempre, trava no limite inferior");
-      g_random_fixo = RANDOM_LIVRE; bpmAtual = BPM_INICIAL; bool dentro = true; int menor = 1000, maior = 0, anterior = bpmAtual, maiorPasso = 0;
-      for (int i = 0; i < 5000; i++) { int b = batimentoSimulado(); if (b < BPM_MIN || b > BPM_MAX) dentro = false; if (b < menor) menor = b; if (b > maior) maior = b;
-        if (abs(b - anterior) > maiorPasso) { maiorPasso = abs(b - anterior); }
-        anterior = b; }
-      CHECK(dentro && maiorPasso <= BPM_PASSO && maior > menor, "batimento: 5000 amostras aleatorias ficam em 60..100, com passo <= 2 e variando");
-      bpmAtual = BPM_INICIAL; }
+    // --- batimento simulado: entre 40 e 130, puxado para o repouso, com episodios alto e baixo que passam dos limiares ---
+    { auto zera = [] { bpmAtual = BPM_INICIAL; bpmAlvo = BPM_REPOUSO; bpmEpisodioRestante = 0; };
+      zera(); g_random_fixo = 1;                                 // sem episodio (sorteio != 0) e ruido sempre +1
+      for (int i = 0; i < 200; i++) batimentoSimulado();
+      CHECK(bpmAtual >= 70 && bpmAtual <= 80 && bpmEpisodioRestante == 0, "batimento: sem episodio, o peso segura o valor perto do repouso");
+      zera(); bpmAlvo = BPM_MAX + 60; bpmEpisodioRestante = 1000; g_random_fixo = 0;
+      for (int i = 0; i < 100; i++) batimentoSimulado();
+      CHECK(bpmAtual == BPM_MAX, "batimento: alvo acima do teto trava em BPM_MAX");
+      zera(); bpmAlvo = BPM_MIN - 60; bpmEpisodioRestante = 1000; g_random_fixo = 0;
+      for (int i = 0; i < 100; i++) batimentoSimulado();
+      CHECK(bpmAtual == BPM_MIN, "batimento: alvo abaixo do piso trava em BPM_MIN");
+      // episodio alto forcado (sorteio 0: comeca o episodio e escolhe o alto; ruido 0): passa de 120 em poucas amostras
+      zera(); g_random_fixo = 0; int acimaAlto = 0;
+      for (int i = 0; i < BPM_EPISODIO_AMOSTRAS; i++) if (batimentoSimulado() > 120) acimaAlto++;
+      CHECK(acimaAlto >= 10, "batimento: um episodio alto fica acima de 120 por varias amostras seguidas (o servidor alerta com 2)");
+      // episodio baixo: alvo baixo, ruido 0
+      zera(); bpmAlvo = BPM_ALVO_BAIXO; bpmEpisodioRestante = BPM_EPISODIO_AMOSTRAS; int abaixo = 0;
+      for (int i = 0; i < BPM_EPISODIO_AMOSTRAS - 1; i++) if (batimentoSimulado() < 50) abaixo++;
+      CHECK(abaixo >= 10, "batimento: um episodio baixo fica abaixo de 50 por varias amostras seguidas");
+      // fim do episodio: volta ao repouso (sorteio 1 = sem episodio novo; ruido +1)
+      g_random_fixo = 1; for (int i = 0; i < 60; i++) batimentoSimulado();
+      CHECK(bpmEpisodioRestante == 0 && bpmAlvo == BPM_REPOUSO && bpmAtual >= 70 && bpmAtual <= 80, "batimento: terminado o episodio, volta ao repouso");
+      // aleatorio de verdade (semente fixa do teste): sempre dentro, quase sempre em repouso, e os dois episodios acontecem
+      zera(); g_random_fixo = RANDOM_LIVRE; bool dentro = true; int emRepouso = 0, altos = 0, baixos = 0;
+      const int N = 20000;
+      for (int i = 0; i < N; i++) { int b = batimentoSimulado(); if (b < BPM_MIN || b > BPM_MAX) dentro = false;
+        if (b >= 55 && b <= 95) emRepouso++; if (b > 120) altos++; if (b < 50) baixos++; }
+      CHECK(dentro, "batimento: 20000 amostras aleatorias ficam entre 40 e 130");
+      CHECK(emRepouso > N * 3 / 4, "batimento: a maior parte do tempo em repouso (55 a 95 bpm)");
+      CHECK(altos > 0 && baixos > 0, "batimento: ha episodios acima de 120 e abaixo de 50");
+      zera(); }
     // --- ponta a ponta: sinais.leitura de 3 em 3 s, com os campos do contrato, por /dados e com certificado ---
     std::vector<std::string> paraOServidor;                      // tudo o que o firmware enviou, para o Python conferir contra o servidor real
     reinicia(); g_adc[PIN_NTC] = 1554; g_adc[PIN_LDR] = 1295; avanca(9500);
@@ -419,7 +439,7 @@ int main() {
         double t = d["eventTimeMs"].as<double>(); if (tPrev >= 0 && (t - tPrev < 2990 || t - tPrev > 3100)) intervalo = false; tPrev = t; }
       for (auto& c : g_chamadas) if (c.plano.find("sinais.leitura") != std::string::npos && (c.rota != "/dados" || !c.comCertificado || c.bearer.empty())) rota = false;
       CHECK(campos, "sinais.leitura traz schemaVersion 3, deviceId, entityId, user_id da sessao, source wokwi, temperatura 36,5 e luz ~300 lux, sem value/unit/state");
-      CHECK(inteiro, "batimentoBpm e inteiro e fica entre 60 e 100");
+      CHECK(inteiro, "batimentoBpm e inteiro e fica entre 40 e 130");
       CHECK(intervalo, "intervalo entre sinais.leitura de ~3 s (eventTimeMs)");
       CHECK(rota, "sinais.leitura vai a POST /dados, com token e certificado (nunca a /eventos)"); }
     CHECK(has("imobilidade.leitura") && sequencias().size() > 8, "a imobilidade segue emitindo ao lado dos sinais");

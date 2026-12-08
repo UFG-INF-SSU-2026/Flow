@@ -674,12 +674,17 @@ def _leitura_do_cuidador(user_id: int, ler, inicio_da_consulta=None):
 @app.route("/cuidador/<int:user_id>/estado", methods=["GET"])
 @exige("cuidador:ler")
 def estado_para_cuidador(user_id):
-    """Ultima comunicacao de cada dispositivo, episodio em aberto (ou null) e os alertas mais recentes."""
+    """Ultima comunicacao de cada dispositivo, ultimos sinais vitais (ou null), episodio em aberto (ou null) e os alertas
+    mais recentes."""
     def ler(repo, desde):
         h = repo.historico_do_usuario(user_id, desde, const_borda.ULTIMOS_ALERTAS_CUIDADOR)
         abertos = [e for e in h["episodios"] if e["estado"] != "encerrado"]
+        sinais = repo.ultimos_sinais(user_id, desde)
         return {"comunicacoes": [{"deviceId": c["device_id"], "fonte": c["fonte"], "instante": _iso(c["instante"])}
                                  for c in repo.ultimas_comunicacoes(user_id, desde)],
+                "ultimosSinais": None if sinais is None else {
+                    "instante": _iso(sinais["instante"]), "temperaturaCorporalC": sinais["temperatura_corporal"],
+                    "batimentoBpm": sinais["batimento"]},
                 "episodioAberto": _episodio_para_cuidador(abertos[0]) if abertos else None,
                 "alertas": [_alerta_para_cuidador(a) for a in h["alertas"]]}
     return _leitura_do_cuidador(user_id, ler)
@@ -717,9 +722,10 @@ def _fonte_da_atividade(serie: list[dict]) -> str | None:
 @app.route("/cuidador/<int:user_id>/resumo", methods=["GET"])
 @exige("cuidador:ler")
 def resumo_para_cuidador(user_id):
-    """Serie de atividade, temperatura corporal e luz, mais a contagem de alertas, em buckets do periodo pedido (`periodo`:
-    7d, 15d, 30d ou 90d). Todos os buckets saem, os sem dado com as metricas nulas. Quem agrega e o banco; aqui so se
-    completam as lacunas e se escolhe a fonte da atividade. So numeros agregados: nem leitura bruta nem localizacao."""
+    """Serie de atividade, temperatura corporal, batimento e luz (uma por fonte: celular e ESP32 medem lugares diferentes),
+    mais a contagem de alertas, em buckets do periodo pedido (`periodo`: 7d, 15d, 30d ou 90d). Todos os buckets saem, os sem
+    dado com as metricas nulas. Quem agrega e o banco; aqui so se completam as lacunas e se escolhe a fonte da atividade. So
+    numeros agregados: nem leitura bruta nem localizacao."""
     periodos = const_borda.PERIODOS_RESUMO_CUIDADOR
     nome = request.args.get("periodo")
     if nome not in periodos:
@@ -746,7 +752,9 @@ def resumo_para_cuidador(user_id):
                 "instante": _iso(instante),
                 "atividade": _medida_do_ponto([l["atividade"] for l in do_bucket if l["fonte"] == fonte and l["atividade"] is not None]),
                 "temperaturaCorporal": _medida_do_ponto([l["temperatura_corporal"] for l in do_bucket if l["temperatura_corporal"] is not None]),
-                "luz": _medida_do_ponto([l["luz"] for l in do_bucket if l["luz"] is not None]),
+                "batimento": _medida_do_ponto([l["batimento"] for l in do_bucket if l["batimento"] is not None]),
+                "luzApp": _medida_do_ponto([l["luz"] for l in do_bucket if l["fonte"] == "app" and l["luz"] is not None]),
+                "luzWokwi": _medida_do_ponto([l["luz"] for l in do_bucket if l["fonte"] == "wokwi" and l["luz"] is not None]),
                 "alertas": alertas.get(instante, {})})
         return {"periodo": nome, "bucketSegundos": bucket_s, "inicio": _iso(desde), "fim": _iso(fim),
                 "atividadeFonte": fonte, "pontos": pontos}

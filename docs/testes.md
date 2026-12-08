@@ -26,7 +26,7 @@ No relatório técnico ([`relatorio.pdf`](../relatorio.pdf)).
 
 | Suíte | Módulos | Como |
 | --- | --- | --- |
-| Servidor, unitários (`SensorServer/tests/unit/`) | Autenticação e contas, autorização, emissão de certificado, limites dos intervalos e montagem do resumo do cuidador (fonte da atividade, união das medidas), regras (queda, imobilidade, luz) e núcleo da análise, mensagens de push, hub SSE, validação de contratos, TLS, geração de certificados, migrações, fronteiras entre pacotes | Funções isoladas, com relógio congelado onde há tempo |
+| Servidor, unitários (`SensorServer/tests/unit/`) | Autenticação e contas, autorização, emissão de certificado, limites dos intervalos e montagem do resumo do cuidador (fonte da atividade, união das medidas), regras (queda, imobilidade, luz do celular, sinais vitais e luz do ESP32) e núcleo da análise, dados sintéticos de demonstração (semente), mensagens de push, hub SSE, validação de contratos, TLS, geração de certificados, migrações, fronteiras entre pacotes | Funções isoladas, com relógio congelado onde há tempo |
 | Servidor, integração (`SensorServer/tests/integration/`) | Rotas HTTP, autenticação e autorização por rota, certificado de cliente (app direto e Wokwi pelo bridge), rotas do cuidador, push SSE e reconexão, falha de canal, isolamento entre pessoas e dispositivos, limite de corpo, banco e análise fora do ar, queda ponta a ponta | Borda real com banco em memória e análise em memória, chamada pelo mesmo cliente da produção. Os testes de certificado de cliente, de push e de queda ponta a ponta rodam com **TLS real** em loopback; `test_texto_claro_recusado.py` sobe os processos reais e confere que só aceitam HTTPS |
 | Servidor no banco real (`SensorServer/tests/banco/`) | O mesmo contrato do repositório, agora no PostgreSQL com TimescaleDB; as consultas do resumo do cuidador (série agregada e contagem de alertas) sobre os resumos reais; e os recursos do TimescaleDB (resumos por hora e dia iguais ao cálculo direto, resumo que sobrevive ao apagamento do bruto, compressão, jobs de política, `flow_borda` só lê os resumos e não faz DDL) | Banco real descartável |
 | Bridge (`Bridge/tests/`) | Lista fechada de rotas, repasse sem alterar corpo, certificado de cliente do dispositivo, repasse do certificado à borda (apagando o cabeçalho forjado), identidade própria do bridge, SSE em fluxo, falhas da borda (`502`/`504`), reinício, texto claro recusado | Bridge real em TLS contra uma borda falsa, com PKI de teste |
@@ -42,7 +42,7 @@ real do ESP32 (`transporte_wifi.h`) no Wokwi. Esses pontos são cobertos pelas v
 | Requisito | Testes que o cobrem |
 | --- | --- |
 | Dois produtores, decisão e resposta | `test_queda_ponta_a_ponta.py`, `test_regra_queda_*.py`, `test_nucleo.py`, `testes_integrados/` |
-| Mudança de contexto (dia/noite, movimento/repouso) | `test_regras_legadas.py`, `test_regra_queda_estado.py`, `test_nucleo.py` |
+| Mudança de contexto (dia/noite, movimento/repouso) | `test_regras_legadas.py`, `test_regra_batimento_e_luz_ambiente.py` (luz do ESP32 por horário), `test_regra_queda_estado.py`, `test_nucleo.py` |
 | Estado, tempo, validade e atrasos | `test_regra_queda_retorno.py` (resposta tardia), `test_nucleo.py` (deduplicação e dado atrasado), `test_push_resiliencia.py` (expiração) |
 | Persistência | `test_repo_contrato.py` (banco em memória) e `tests/banco/` (PostgreSQL real), `test_banco_servidor.py` |
 | Autenticação e identidade inválida | `test_auth.py`, `test_auth_http.py`, `test_certificado_de_cliente.py` |

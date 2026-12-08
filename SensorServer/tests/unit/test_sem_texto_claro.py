@@ -37,6 +37,8 @@ EXCECOES = [
      "espaco de nomes XML: identificador, nao um endereco acessado"),
     ("SensorApp/app/src/main/res/layout/activity_cuidador.xml", 'xmlns:android="http://schemas.android.com/apk/res/android"',
      "espaco de nomes XML: identificador, nao um endereco acessado"),
+    ("SensorApp/app/src/main/res/layout/activity_cuidador.xml", 'xmlns:app="http://schemas.android.com/apk/res-auto"',
+     "espaco de nomes XML dos atributos do Material (seletor de periodo): identificador, nao um endereco acessado"),
     ("SensorApp/app/src/main/res/layout/dialog_socket.xml", 'xmlns:android="http://schemas.android.com/apk/res/android"',
      "espaco de nomes XML: identificador, nao um endereco acessado"),
     ("sketch/wokwi.toml", "ws://localhost:9011",

@@ -174,6 +174,20 @@ class HistoricoAgrupadoTest {
     }
 
     @Test
+    fun tiposComoOServidorMandaLuzDoEsp32EInformativaEBatimentoEAtencao() {
+        // a rota devolve o tipo sem o prefixo "alerta_"; o ESP32 ("esp") nao e do celular, por isso somente = false
+        val h = Historico(1, agora, listOf(alerta("esp", "21:00:00", "ambiente_escuro"), alerta("esp", "21:01:00", "luz_acesa_de_madrugada"),
+            alerta("esp", "21:02:00", "batimento_alto"), alerta("cel", "21:03:00", "luz_inadequada")), emptyList(), emptyList())
+        val porTitulo = organizar(h, somente = false).dias[0].itens.associateBy { it.titulo }
+        assertEquals(Prioridade.INFORMATIVO, porTitulo["Ambiente escuro"]!!.prioridade)
+        assertEquals(Prioridade.INFORMATIVO, porTitulo["Luz acesa de madrugada"]!!.prioridade)
+        assertEquals(Prioridade.INFORMATIVO, porTitulo["Luz inadequada"]!!.prioridade)
+        assertEquals(Prioridade.ATENCAO, porTitulo["Batimento alto"]!!.prioridade)
+        assertTrue(alertaDoCelular("luz_inadequada") && alertaDoCelular("alerta_luz_inadequada"))
+        assertFalse(alertaDoCelular("ambiente_escuro"))
+    }
+
+    @Test
     fun periodoCortaOsMaisAntigosEDiasTemRotulo() {
         val ontem = EpisodioCuidador("o", "cel", "queda", "encerrado", agora - 86_400_000L, null, null, "CONFIRMADO")
         val antigo = EpisodioCuidador("x", "cel", "queda", "encerrado", agora - 10 * 86_400_000L, null, null, "EXPIRADO")

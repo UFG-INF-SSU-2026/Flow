@@ -46,11 +46,21 @@ def test_faixas_do_resumo_por_hora_sao_as_da_analise():
     assert f"- {c.GRAVIDADE})" in sql
 
 
+def test_faixas_dos_resumos_recriados_sao_as_da_analise():
+    """A migracao 0007 recria os resumos com o batimento e a luz do ESP32: as faixas dela tambem sao as da analise."""
+    from analise import const as c
+    sql = next(m for m in migracoes.listar() if m.nome == "resumos_com_batimento_e_luz_do_esp32").caminho.read_text(encoding="utf-8")
+    assert f"BETWEEN {float(c.BATIMENTO_MIN_BPM)} AND {float(c.BATIMENTO_MAX_BPM)}" in sql
+    assert "'luminosidadeLux')::float8 >= 0.0" in sql
+    assert sql.count("origin => '2000-01-01 03:00:00+00'") == 2 and "'America/Sao_Paulo'" not in sql   # origem fixa (ver 0004)
+
+
 def test_retencao_do_bruto_e_a_janela_de_atualizacao_dos_resumos_convivem():
     """A janela de atualizacao (0005) precisa ser menor que a retencao das leituras (0002); do contrario o resumo antigo some."""
     todas = {m.nome: m.caminho.read_text(encoding="utf-8") for m in migracoes.listar()}
     bruto = int(re.search(r"add_retention_policy\('leituras', INTERVAL '(\d+) days'", todas["retencao_leituras"]).group(1))
-    janelas = [int(d) for d in re.findall(r"start_offset => INTERVAL '(\d+) days'", todas["politicas_dos_agregados"])]
+    janelas = [int(d) for nome in ("politicas_dos_agregados", "resumos_com_batimento_e_luz_do_esp32")
+               for d in re.findall(r"start_offset => INTERVAL '(\d+) days'", todas[nome])]
     comprime = int(re.search(r"add_compression_policy\('leituras', INTERVAL '(\d+) days'", todas["compressao_leituras"]).group(1))
     assert janelas and all(j < bruto for j in janelas)
     assert comprime < bruto

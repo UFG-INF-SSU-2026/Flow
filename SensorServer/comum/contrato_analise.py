@@ -179,7 +179,9 @@ class Comando:
 
 @dataclass(frozen=True)
 class Alerta:
-    """Alerta de regra (linha de `alertas`): `tipo` e "luz_inadequada", "imobilidade" ou "temperatura_corporal_alta"."""
+    """Alerta de regra (linha de `alertas`): `tipo` e "luz_inadequada", "imobilidade", "temperatura_corporal_alta",
+    "batimento_alto", "batimento_baixo", "ambiente_escuro" ou "luz_acesa_de_madrugada" (sem o prefixo "alerta_", que fica so
+    no `tipo` de `dados`)."""
     user_id: int
     device_id: str
     tipo: str

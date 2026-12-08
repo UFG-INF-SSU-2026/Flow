@@ -33,7 +33,7 @@ técnica completa está em [`arquitetura.md`](arquitetura.md), seção 13.2.
 
 ### Dados pessoais
 
-O sistema lida com dados de rotina e saúde da pessoa idosa (movimento, imobilidade, luz do ambiente) e com a
+O sistema lida com dados de rotina e saúde da pessoa idosa (movimento, imobilidade, luz do ambiente, temperatura corporal e batimento, este simulado) e com a
 **localização** do celular. Tratamento: [`arquitetura.md`](arquitetura.md), seção 13.3 (validação, quem lê, sem valor em
 log) e retenção em [`banco.md`](banco.md) (leituras 14 dias, histórico 90 dias). Os dados de teste são de contas
 fictícias.

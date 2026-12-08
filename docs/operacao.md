@@ -136,6 +136,9 @@ Compilação, dependências, `wokwigw`, circuito, como simular uma queda e probl
 | Limiares de impacto e de repouso | `LIMIAR_IMPACTO` e `LIMIAR_REPOUSO` em `SensorServer/analise/const.py` |
 | Intervalo mínimo entre episódios da mesma pessoa (padrão 10 s) | `COOLDOWN_S` em `SensorServer/analise/const.py` |
 | Horário da noite para a regra de luz | `HORA_INICIO_NOITE` e `HORA_FIM_NOITE` em `SensorServer/analise/const.py` |
+| Limites dos sinais do ESP32 (temperatura 37,8 °C; batimento 120 e 50 bpm) | `TEMPERATURA_CORPORAL_LIMIAR_C`, `BATIMENTO_LIMIAR_ALTO_BPM` e `BATIMENTO_LIMIAR_BAIXO_BPM` em `SensorServer/analise/const.py` |
+| Luz do ESP32 (escuro < 50 lux das 8h às 18h; acesa > 50 lux das 23h às 6h) | `LUX_LIMIAR_*`, `HORA_*_DIA` e `HORA_*_MADRUGADA` em `SensorServer/analise/const.py` |
+| Faixa do batimento simulado (40 a 130 bpm) e frequência dos episódios | `BPM_*` em `sketch/sketch.ino` (recompile o firmware) |
 | Validade dos tokens | `ACCESS_TTL_S` e `REFRESH_TTL_S` em `SensorServer/borda/const.py` |
 | Validade do certificado de cliente (padrão 7 dias) | `CERT_DISPOSITIVO_DIAS` em `SensorServer/borda/const.py` |
 | Tamanho máximo do corpo (padrão 64 KiB) | `MAX_CONTENT_LENGTH` em `SensorServer/borda/const.py` |

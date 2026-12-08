@@ -17,12 +17,15 @@ class ResumoTest {
     private fun resumo(
         periodo: String = "7d", bucket: Long = 86400, dias: Int = 7, fonte: String? = "app",
         valores: List<Double?> = List(dias) { 1.0 + it }, ausentes: Set<Int> = emptySet(),
-        alertas: Map<Int, String> = emptyMap(), extra: String = "", temperatura: Boolean = true, luz: Boolean = true
+        alertas: Map<Int, String> = emptyMap(), extra: String = "", temperatura: Boolean = true, luz: Boolean = true,
+        batimento: Boolean = false, luzEsp32: Boolean = false
     ): String {
         val pontos = valores.mapIndexedNotNull { i, v ->
             if (i in ausentes) return@mapIndexedNotNull null
             val m = if (v == null) "null" else medida(v)
-            """{"instante":"${dia(20 + i)}","atividade":$m,"temperaturaCorporal":${if (temperatura) m else "null"},"luz":${if (luz) m else "null"},"alertas":${alertas[i] ?: "{}"}}"""
+            fun se(sim: Boolean) = if (sim) m else "null"
+            """{"instante":"${dia(20 + i)}","atividade":$m,"temperaturaCorporal":${se(temperatura)},"batimento":${se(batimento)},""" +
+                """"luzApp":${se(luz)},"luzWokwi":${se(luzEsp32)},"alertas":${alertas[i] ?: "{}"}}"""
         }
         return """{"schemaVersion":1,"userId":1,"geradoEm":"2026-11-27T10:00:00.123456+00:00","periodo":"$periodo",
             "bucketSegundos":$bucket,"inicio":"${dia(20)}","fim":"${dia(20 + dias)}",
@@ -37,7 +40,8 @@ class ResumoTest {
         assertEquals(7, pontosNaGrade(r).count { it != null })
         assertTrue(atividadeDisponivel(r))
         assertEquals(listOf(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0), serieDeAtividade(r))
-        assertEquals(7, serieDeLuz(r).filterNotNull().size)
+        assertEquals(7, serieDeLuzDoCelular(r).filterNotNull().size)
+        assertTrue(serieDeLuzDoEsp32(r).all { it == null })
     }
 
     @Test
@@ -55,8 +59,8 @@ class ResumoTest {
         val r = lerResumo(resumo("90d", dias = 90, fonte = null, valores = List(90) { null }))!!
         assertEquals(90, grade(r).size)
         assertFalse(atividadeDisponivel(r))
-        assertNull(escala(serieDeLuz(r)))
-        assertTrue(segmentos(serieDeLuz(r)).isEmpty())
+        assertNull(escala(serieDeLuzDoCelular(r)))
+        assertTrue(segmentos(serieDeLuzDoCelular(r)).isEmpty())
         assertTrue(serieDeAtividade(r).isEmpty())
     }
 
@@ -89,7 +93,7 @@ class ResumoTest {
     fun todasAsMetricasComDadoViramGrafico() {
         val r = lerResumo(resumo(alertas = mapOf(2 to """{"alerta_luz_inadequada":2}""", 4 to """{"alerta_luz_inadequada":1,"alerta_imobilidade":1}""")))!!
         val g = graficosDoResumo(r)
-        assertEquals(listOf("temperatura", "atividade", "luz", "alerta:alerta_luz_inadequada", "alerta:alerta_imobilidade"), g.map { it.chave })
+        assertEquals(listOf("temperatura", "atividade", "luz_celular", "alerta:alerta_luz_inadequada", "alerta:alerta_imobilidade"), g.map { it.chave })
         assertEquals("Temperatura corporal (°C)", g[0].titulo)
         assertEquals("Atividade do celular (m/s²)", g[1].titulo)
         assertEquals("Faixa no período: 0,5 a 7,5 °C", g[0].legenda)
@@ -127,7 +131,42 @@ class ResumoTest {
     @Test
     fun filtroDoCelularTiraTemperaturaEAlertasDoEsp32() {
         val r = lerResumo(resumo(fonte = "wokwi", alertas = mapOf(1 to """{"alerta_imobilidade":1,"alerta_luz_inadequada":1}""")))!!
-        assertEquals(listOf("luz", "alerta:alerta_luz_inadequada"), graficosDoResumo(r, somenteCelular = true).map { it.chave })
+        assertEquals(listOf("luz_celular", "alerta:alerta_luz_inadequada"), graficosDoResumo(r, somenteCelular = true).map { it.chave })
+    }
+
+    @Test
+    fun batimentoELuzDoEsp32TemGraficosProprios() {
+        val g = graficosDoResumo(lerResumo(resumo(batimento = true, luzEsp32 = true))!!)
+        assertEquals(listOf("temperatura", "batimento", "atividade", "luz_celular", "luz_esp32"), g.map { it.chave })
+        assertEquals("Batimento (simulado) (bpm)", g[1].titulo)              // o valor do ESP32 e sorteado: a tela diz isso
+        assertEquals("Luz ambiente do celular (lux)", g[3].titulo)
+        assertEquals("Luz ambiente do ESP32 (lux)", g[4].titulo)
+        assertEquals("Faixa no período: 1 a 8 bpm", g[1].legenda)         // 0,5 e 7,5 com zero casas
+    }
+
+    @Test
+    fun luzDoCelularEDoEsp32NuncaSeMisturam() {
+        val r = lerResumo(resumo(luz = false, luzEsp32 = true))!!
+        assertTrue(serieDeLuzDoCelular(r).all { it == null })
+        assertEquals(listOf(1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0), serieDeLuzDoEsp32(r))
+        assertEquals(listOf("temperatura", "atividade", "luz_esp32"), graficosDoResumo(r).map { it.chave })
+    }
+
+    @Test
+    fun filtroDoCelularTiraBatimentoELuzDoEsp32() {
+        val r = lerResumo(resumo(batimento = true, luzEsp32 = true))!!
+        assertEquals(listOf("atividade", "luz_celular"), graficosDoResumo(r, somenteCelular = true).map { it.chave })
+    }
+
+    @Test
+    fun alertasComOTipoComoOServidorManda() {
+        // a rota devolve o tipo SEM o prefixo "alerta_" (como fica na tabela de alertas)
+        val r = lerResumo(resumo(alertas = mapOf(1 to """{"luz_inadequada":2,"imobilidade":1,"batimento_alto":1}""",
+            2 to """{"ambiente_escuro":1}""")))!!
+        assertEquals(listOf(0, 4, 1, 0, 0, 0, 0), alertasPorIntervalo(r))
+        assertEquals(listOf(0, 2, 0, 0, 0, 0, 0), alertasPorIntervalo(r, somenteCelular = true))   // a luz do ESP32 nao e do celular
+        val titulos = graficosDoResumo(r).filter { it.barras }.map { it.titulo }
+        assertTrue("Alertas: batimento alto" in titulos && "Alertas: ambiente escuro" in titulos && "Alertas: luz inadequada" in titulos)
     }
 
     @Test
@@ -135,15 +174,16 @@ class ResumoTest {
         // campo com tipo errado, campo ausente e lista fora de ordem: ignora o que nao entende, sem falhar
         val ruim = """{"schemaVersion":1,"userId":1,"geradoEm":"2026-11-27T10:00:00+00:00","periodo":"7d","bucketSegundos":86400,
             "inicio":"${dia(20)}","fim":"${dia(23)}","atividadeFonte":"app","pontos":[
-            {"instante":"${dia(22)}","atividade":{"min":1,"media":"alto","max":3},"luz":{"media":9},"alertas":{"alerta_luz_inadequada":"muitos"}},
+            {"instante":"${dia(22)}","atividade":{"min":1,"media":"alto","max":3},"luzApp":{"media":9},"batimento":"72","alertas":{"alerta_luz_inadequada":"muitos"}},
             {"instante":"${dia(21)}","atividade":{"min":1,"media":5.5,"max":9}},
             {"instante":"ontem","atividade":{"media":1}},
             "lixo",
-            {"instante":"${dia(20)}","atividade":null,"luz":null}]}"""
+            {"instante":"${dia(20)}","atividade":null,"luzApp":null}]}"""
         val r = lerResumo(ruim)!!
         assertEquals(listOf(dia(20), dia(21), dia(22)).map { lerIso8601(it)!! }, r.pontos.map { it.instante })
         assertEquals(listOf(null, 5.5, null), serieDeAtividade(r))
-        assertEquals(listOf(null, null, 9.0), serieDeLuz(r))
+        assertEquals(listOf(null, null, 9.0), serieDeLuzDoCelular(r))
+        assertTrue(r.pontos.all { it.batimento == null && it.luzEsp32 == null })      // tipo errado ou ausente = sem dado
         assertEquals(listOf(0, 0, 0), alertasPorIntervalo(r))
     }
 

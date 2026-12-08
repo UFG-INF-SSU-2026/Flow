@@ -108,15 +108,23 @@ class Repo(ABC):
     def serie_agregada(self, user_id: int, inicio: datetime, fim: datetime, bucket_segundos: int) -> list[dict]:
         """Resumo das leituras do `user_id` com instante_ingestao em [inicio, fim), em buckets de `bucket_segundos` (ver
         inicio_do_bucket; `inicio` e `fim` alinhados a ele). Uma linha por (bucket, fonte) que tenha algum valor valido, em ordem
-        crescente de `instante` (inicio do bucket, UTC) e depois de `fonte`: {instante, fonte, temperatura_corporal, atividade,
-        luz}. Cada metrica e None (sem valor valido naquele bucket e fonte) ou {contagem, min, media, max}. Bucket sem dado nao
+        crescente de `instante` (inicio do bucket, UTC) e depois de `fonte`: {instante, fonte, temperatura_corporal, batimento,
+        atividade, luz}. Cada metrica e None (sem valor valido naquele bucket e fonte) ou {contagem, min, media, max}. Bucket sem dado nao
         aparece: quem monta a resposta completa a grade. Um valor fora da faixa plausivel ou de tipo errado nao conta.
         Metricas (as fontes dizem o que cada uma mede, por isso a fonte volta junto):
           temperatura_corporal (C): so wokwi, `sinais.leitura`, campo temperaturaCorporalC entre 30 e 43;
+          batimento (bpm): so wokwi, `sinais.leitura`, campo batimentoBpm entre 30 e 220 (o do ESP32 e simulado);
           atividade (aceleracao dinamica, m/s2): wokwi = `value` de `imobilidade.leitura`, de 0 a 160 (o sentinela -1 fica
             de fora); app = |modulo de acelerometro.magnitude - 9,81|, com o modulo de 0 a 160;
-          luz (lux): so app, leitura_ambiente.luminosidade >= 0.
+          luz (lux): app = leitura_ambiente.luminosidade >= 0; wokwi = luminosidadeLux de `sinais.leitura`, >= 0. Cada fonte
+            mede um lugar: as duas nunca se misturam (a linha e por fonte).
         Nunca le nem devolve o bloco `localizacao` nem o payload."""
+
+    @abstractmethod
+    def ultimos_sinais(self, user_id: int, desde: datetime) -> dict | None:
+        """O `sinais.leitura` mais recente do `user_id` (instante_ingestao >= desde) que tenha temperatura corporal ou batimento
+        valido (as mesmas faixas de serie_agregada): {instante, temperatura_corporal, batimento}, cada valor None se invalido ou
+        ausente naquele evento. None se nao houver. Nunca le o payload alem desses dois campos."""
 
     @abstractmethod
     def contar_alertas(self, user_id: int, inicio: datetime, fim: datetime, bucket_segundos: int) -> list[dict]:

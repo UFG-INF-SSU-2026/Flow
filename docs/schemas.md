@@ -80,11 +80,11 @@ Versões 1 e 2 não trazem `valueMax`: a leitura entra na regra de queda com o p
 
 ---
 
-## 1.1 Wokwi (ESP32 + sensor de temperatura) → servidor: sinais vitais
+## 1.1 Wokwi (ESP32 + sensores de temperatura e luz) → servidor: sinais vitais e luz ambiente
 
 `POST /dados` · **Versão atual: 3** (a versão é a da fonte `wokwi`, a mesma da seção 1)
 
-Contrato `wokwi-sinais`. O evento `sinais.leitura` leva a temperatura corporal do idoso. Não tem `value`, `unit` nem `state`: a unidade está no nome do campo e não há estado a relatar. Leitura inválida do sensor não é enviada.
+Contrato `wokwi-sinais`. O evento `sinais.leitura` leva a temperatura corporal do idoso e, opcionalmente, o batimento e a luz do cômodo do ESP32. Não tem `value`, `unit` nem `state`: a unidade está no nome do campo e não há estado a relatar. Sem temperatura corporal válida o firmware não envia o evento.
 
 | Campo | Tipo | Regra |
 | --- | --- | --- |
@@ -95,18 +95,31 @@ Contrato `wokwi-sinais`. O evento `sinais.leitura` leva a temperatura corporal d
 | `eventTimeMs` | inteiro | ms desde o boot (`millis()`) |
 | `sequence` | inteiro | o mesmo contador global do firmware da seção 1 (lacunas são normais); a análise deduplica os sinais por `(user_id, deviceId)`, à parte da imobilidade: `<=` último visto = duplicado |
 | `temperaturaCorporalC` | número | obrigatório. Temperatura **corporal** em graus Celsius, com uma casa decimal. Faixa plausível `30,0..43,0`; fora dela o evento é descartado como inválido |
+| `batimentoBpm` | inteiro | opcional. Batimento em bpm. **O do ESP32 é simulado pelo firmware** (não há sensor de pulso no Wokwi): fica entre 40 e 130. Faixa plausível `30..220`; fora dela o evento é descartado como inválido |
+| `luminosidadeLux` | número | opcional. Luz do cômodo do ESP32, em lux (não é a do celular: os dois ficam em lugares diferentes). Negativa: evento descartado como inválido |
 
 > `user_id` e `source` são incluídos pelo firmware antes de cifrar e conferidos contra o token, como na seção 1.
 
-**Regra de alerta.** A temperatura corporal **≥ 37,8 °C** está fora do limiar. Duas leituras consecutivas fora do limiar geram **um** alerta (`alerta_temperatura_corporal_alta`, gravado em `alertas`); enquanto a condição durar, nenhum alerta novo. Duas leituras consecutivas normais rearmam a regra. O alerta é consultado pelo cuidador no estado e no histórico (seção 12); não há notificação ativa. O limiar é um valor inicial, sem validação clínica. Os sinais não alimentam a regra de imobilidade, o resumo de estado nem a regra de queda.
+**Regras de alerta.** Cada condição tem o seu debounce, independente das outras e por `(user_id, deviceId)`: duas leituras consecutivas com a condição geram **um** alerta (gravado em `alertas`); enquanto ela durar, nenhum alerta novo; duas leituras consecutivas sem ela rearmam. Um campo opcional ausente não conta nem a favor nem contra.
 
-O contrato do alerta (`alerta-sinais`) fica em `SensorServer/schemas/` e, como os demais alertas, não tem seção: leva `tipo`, `deviceId`, `eventTimeMs`, `sequence`, `temperaturaCorporalC`, `limiarC` e `mensagem` (sem número).
+| Condição | Tipo do alerta (`dados.tipo`; na coluna `tipo`, sem o prefixo `alerta_`) | Contrato |
+| --- | --- | --- |
+| temperatura corporal **≥ 37,8 °C** | `alerta_temperatura_corporal_alta` | `alerta-sinais` |
+| batimento **> 120 bpm** | `alerta_batimento_alto` | `alerta-batimento` |
+| batimento **< 50 bpm** | `alerta_batimento_baixo` | `alerta-batimento` |
+| luz **< 50 lux** das 8 h às 18 h | `alerta_ambiente_escuro` | `alerta-luz-ambiente` |
+| luz **> 50 lux** das 23 h às 6 h | `alerta_luz_acesa_de_madrugada` | `alerta-luz-ambiente` |
+
+A hora das regras de luz é a de **ingestão** no servidor, em UTC-3 fixo (o ESP32 não tem relógio de parede: `eventTimeMs` conta desde o boot). A regra de luz do celular (seção 4) é outra: usa a cor da luz (`cct`), que o ESP32 não mede. Os alertas são consultados pelo cuidador no estado e no histórico (seção 12); não há notificação ativa. Os limiares são valores iniciais, sem validação clínica. Os sinais não alimentam a regra de imobilidade, o resumo de estado nem a regra de queda. Nenhum log traz valor de sinal vital.
+
+Os contratos dos alertas ficam em `SensorServer/schemas/` e, como os demais alertas, não têm seção. `alerta-sinais`: `tipo`, `deviceId`, `eventTimeMs`, `sequence`, `temperaturaCorporalC`, `limiarC`, `mensagem` (sem número). `alerta-batimento`: os mesmos, com `batimentoBpm` e `limiarBpm`. `alerta-luz-ambiente`: os mesmos, com `luminosidadeLux`, `limiarLux` e `horaLocal`.
 
 ### Backlog de mudanças
 
 | Versão | Mudança |
 | --- | --- |
 | v3 | Contrato criado, com o evento `sinais.leitura` e o campo `temperaturaCorporalC`; sem mudança de versão da fonte. |
+| v3 | Campos opcionais `batimentoBpm` e `luminosidadeLux`, com as regras de batimento e de luz do ESP32; sem mudança de versão (os campos são opcionais). |
 
 ---
 
@@ -462,6 +475,7 @@ Exigem token de `cuidador` (permissão `cuidador:ler`) com certificado de client
 | --- | --- | --- |
 | `schemaVersion`, `userId`, `geradoEm` | as duas | versão (1), a pessoa e o instante da resposta no servidor |
 | `comunicacoes` | estado | `[{deviceId, fonte, instante}]`: a última leitura de cada dispositivo |
+| `ultimosSinais` | estado | o último `sinais.leitura` válido: `{instante, temperaturaCorporalC, batimentoBpm}` (cada valor `null` se faltou ou veio fora da faixa naquele evento; o batimento é simulado), ou `null` se não houver |
 | `episodioAberto` | estado | episódio em aberto ou `null` |
 | `alertas` | as duas | `[{instante, deviceId, tipo, mensagem, episodioId}]`; no estado, os mais recentes |
 | `confirmacoes` | histórico | `[{instante, tipo, episodioId, resultado?, estado?, motivo?}]` |
@@ -491,9 +505,11 @@ escolhe a fonte da atividade e junta as medidas das fontes de um intervalo.
 | `atividadeFonte` | `"app"`, `"wokwi"` ou `null`: a fonte de **todas** as atividades do período (o celular, se ele mediu atividade; senão o ESP32). As duas medem de um jeito e nunca se misturam |
 | `pontos` | um por intervalo, **todos presentes**, em ordem crescente |
 
-Cada ponto: `instante` (início do intervalo), `atividade` (aceleração dinâmica, m/s²), `temperaturaCorporal` (°C) e `luz`
-(lux), cada uma `{min, media, max}` ou `null` se não houve amostra válida no intervalo, e `alertas`, um objeto
-`{tipo: quantidade}` (vazio sem alertas), contado no mesmo intervalo da série.
+Cada ponto: `instante` (início do intervalo), `atividade` (aceleração dinâmica, m/s²), `temperaturaCorporal` (°C),
+`batimento` (bpm; o do ESP32 é simulado), `luzApp` (lux, a do celular) e `luzWokwi` (lux, a do ESP32), cada uma
+`{min, media, max}` ou `null` se não houve amostra válida no intervalo, e `alertas`, um objeto `{tipo: quantidade}` (vazio
+sem alertas; o `tipo` vem sem o prefixo `alerta_`), contado no mesmo intervalo da série. As duas luzes medem lugares
+diferentes e nunca se misturam.
 
 Os intervalos começam na meia-noite de `America/Sao_Paulo` (03:00 UTC) e seguem em múltiplos do tamanho (6 h: 03:00,
 09:00, 15:00, 21:00 UTC). A média de um intervalo com duas fontes pesa pela contagem de amostras. Os resumos têm defasagem

@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "flow/alerta-batimento",
+  "title": "Alerta de batimento alto ou baixo (payload da tabela alertas)",
+  "type": "object",
+  "required": [
+    "tipo",
+    "deviceId",
+    "eventTimeMs",
+    "sequence",
+    "batimentoBpm",
+    "limiarBpm",
+    "mensagem"
+  ],
+  "properties": {
+    "tipo": {
+      "enum": [
+        "alerta_batimento_alto",
+        "alerta_batimento_baixo"
+      ]
+    },
+    "deviceId": {
+      "type": "string"
+    },
+    "eventTimeMs": {
+      "type": "number"
+    },
+    "sequence": {
+      "type": "integer"
+    },
+    "batimentoBpm": {
+      "type": "number"
+    },
+    "limiarBpm": {
+      "type": "number"
+    },
+    "mensagem": {
+      "type": "string"
+    }
+  }
+}

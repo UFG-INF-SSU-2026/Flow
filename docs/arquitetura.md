@@ -16,7 +16,7 @@ Este documento é o registro **único e versionável** das decisões de arquitet
 O sistema é **IoT** (dispositivos conectados enviando dados continuamente a um servidor) e **ubíquo** (sensoriamento contínuo, sem interação explícita do idoso no uso normal).
 
 - **Concreto:** o laço **percepção → decisão → atuação** está fechado. O servidor analisa o movimento, decide que uma queda é provável, aciona avisos no próprio idoso (alarme, vibração, lanterna, voz e notificação no celular; buzzer e LEDs no ESP32), que responde por um botão, e registra o alerta, que o cuidador vê no app.
-- **Abstrato:** o aviso **ativo** ao cuidador (notificação no momento do episódio), novos sensores (sinais vitais) e outras ações de atuação.
+- **Abstrato:** o aviso **ativo** ao cuidador (notificação no momento do episódio), uma pulseira real de sinais vitais (hoje o batimento é simulado no ESP32) e outras ações de atuação.
 
 Pelo laço concreto o sistema se aproxima de um **sistema ciber-físico**; o efeito completo sobre o cuidador depende da parte abstrata.
 
@@ -28,7 +28,7 @@ Pelo laço concreto o sistema se aproxima de um **sistema ciber-físico**; o efe
 
 | Elemento | Papel | Concreto (existe) | Abstrato (visão) |
 | --- | --- | --- | --- |
-| **Sensores** | Percebem o ambiente e o comportamento do idoso | Luz/CCT, acelerômetro, localização (celular); acelerômetro MPU6050 (ESP32 simulado) | Sinais vitais (pulseira, dados mockados), microfone para sons de queda |
+| **Sensores** | Percebem o ambiente e o comportamento do idoso | Luz/CCT, acelerômetro, localização (celular); acelerômetro MPU6050, NTC (temperatura corporal), LDR (luz do ambiente) e batimento **simulado** no firmware (ESP32 simulado) | Pulseira real de sinais vitais (batimento medido, oximetria), microfone para sons de queda |
 | **Produtor / gateway** | Concentra um ou mais sensores, monta o evento, cifra e envia ao servidor. Também é **consumidor**: recebe do servidor os pedidos de confirmação | App Android; dispositivos simples (Wokwi, ESP32, Arduino) por meio do `Bridge`, cada um com a sua conta | Dispositivo dedicado por sensor não coberto pelo celular (ex.: localização) |
 | **Servidor central** | Autentica, autoriza, valida, agrega, decide e envia mensagens de volta | `SensorServer`: um único ponto lógico de consumo, com visão consolidada por pessoa | Atender mais de uma residência (servidor assíncrono, estado externo), **mantendo a topologia em estrela** |
 | **Atuadores** | Produzem efeito observável a partir de uma decisão | Alarme, vibração, lanterna, voz, notificação e botão "Estou bem" (app); buzzer, LEDs e botão (Wokwi); alerta registrado e visível ao cuidador no app | Notificação ativa ao cuidador; outras ações |
@@ -42,11 +42,11 @@ Há dois tipos de cliente do servidor, cada dispositivo com a sua conta: o **app
 | Pasta | Componente | Responsabilidade |
 | --- | --- | --- |
 | `SensorApp/` | App Android (Kotlin) | Um só APK para dois papéis. **Idoso:** produtor real (sensores do celular), envia telemetria, mantém o canal de push num serviço em primeiro plano e exibe o pedido de confirmação. **Cuidador:** consulta o estado e o histórico das pessoas vinculadas. Nos dois, obtém a CA do servidor no login, faz login e pede o próprio certificado de cliente. |
-| `sketch/` | Dispositivo Wokwi: firmware ESP32 (`sketch.ino` e `transporte_wifi.h`, simulado no Wokwi para VS Code) | Acelerômetro MPU6050, máquina de imobilidade local, buzzer e botões. Fala **só HTTPS**, direto com a API do bridge, pelo WiFi simulado; não há serial para a rede. |
+| `sketch/` | Dispositivo Wokwi: firmware ESP32 (`sketch.ino` e `transporte_wifi.h`, simulado no Wokwi para VS Code) | Acelerômetro MPU6050, máquina de imobilidade local, buzzer, LEDs e botões; NTC (temperatura corporal), LDR (luz do ambiente) e batimento simulado, enviados em `sinais.leitura`. Fala **só HTTPS**, direto com a API do bridge, pelo WiFi simulado; não há serial para a rede. |
 | `Bridge/` | Repassador HTTPS fino (`bridge.py`, `api.py`) | Expõe uma API HTTPS com seis rotas fixas, exige o certificado de cliente do dispositivo nas protegidas e repassa tudo à borda sem ler, cifrar, traduzir nem guardar nada (sem conta, sem token, sem sessão). O firmware do Wokwi a usa direto; não há adaptador em software nem serial. |
 | `SensorServer/` | Servidor (Flask) | Módulos abaixo. |
 
-O sistema tem **três partes**: os **dispositivos** (app e Wokwi), o **Servidor 1 — a borda** (`python -m borda`) e o **Servidor 2 — a análise** (`python -m analise`). Só a borda fala com o mundo: autentica, valida, grava no banco, entrega o push e responde às consultas. A análise **só decide** (queda, imobilidade, luz): não tem banco, não tem credencial de dispositivo, não entrega nada e escuta só em `127.0.0.1`. **A borda é o único cliente da análise** (HTTPS local com token compartilhado). **Toda comunicação é cifrada com TLS, em todas as pontas** (dispositivos ↔ borda, borda ↔ análise, borda ↔ banco), com a CA própria do projeto (seção 5); nenhuma ponta fala em texto claro, nem em `127.0.0.1`. Um só `.env`; a análise copia dele apenas as variáveis `FLOW_ANALISE_*` e `FLOW_TLS_*` (caminhos da CA, do certificado e da chave). `python -m borda.server` sobe a mesma borda, sem desligamento ordenado, para desenvolvimento (com `FLOW_DB_FAKE=1`, sem Docker).
+O sistema tem **três partes**: os **dispositivos** (app e Wokwi), o **Servidor 1 — a borda** (`python -m borda`) e o **Servidor 2 — a análise** (`python -m analise`). Só a borda fala com o mundo: autentica, valida, grava no banco, entrega o push e responde às consultas. A análise **só decide** (queda, imobilidade, luz, sinais vitais e luz do ESP32): não tem banco, não tem credencial de dispositivo, não entrega nada e escuta só em `127.0.0.1`. **A borda é o único cliente da análise** (HTTPS local com token compartilhado). **Toda comunicação é cifrada com TLS, em todas as pontas** (dispositivos ↔ borda, borda ↔ análise, borda ↔ banco), com a CA própria do projeto (seção 5); nenhuma ponta fala em texto claro, nem em `127.0.0.1`. Um só `.env`; a análise copia dele apenas as variáveis `FLOW_ANALISE_*` e `FLOW_TLS_*` (caminhos da CA, do certificado e da chave). `python -m borda.server` sobe a mesma borda, sem desligamento ordenado, para desenvolvimento (com `FLOW_DB_FAKE=1`, sem Docker).
 
 Módulos do servidor (pacotes em `SensorServer/`):
 
@@ -73,9 +73,10 @@ Módulos do servidor (pacotes em `SensorServer/`):
 | `analise/nucleo.py` | **Núcleo das regras:** `Leitura`/`Resposta` entram, `Decisoes` saem. Sem relógio global, sem I/O, sem thread; o estado é um `EstadoRegras` explícito (`PADRAO` = tabelas dos módulos de regra; `novo_estado()` = mundo limpo). O vigia é um passo à parte (`nucleo.vigiar`). |
 | `analise/regra_queda.py` | Fusão das fontes por usuário, episódios de confirmação, timeout, mapa `messageId` → episódio, registro da resposta. |
 | `analise/regra_luz.py`, `analise/regra_imobilidade.py` | Regras de negócio (luz inadequada à noite; imobilidade prolongada). |
+| `analise/regra_sinais.py` | Regras do `sinais.leitura` do ESP32: temperatura corporal alta, batimento alto ou baixo, ambiente escuro de dia e luz acesa de madrugada (8.4). |
 | `analise/const.py` | Constantes da análise (limiares, janelas, cooldown, retenções, idade máxima para agir). Ver 14. |
 | **`comum/`** | O que os dois lados partilham: constantes comuns e carregador do `.env` (`const.py`), contratos (`schemas.py`, `contratos.py`), mensagem de push (`mensagens.py`) o **contrato da análise** (`contrato_analise.py`: `Leitura`, `Resposta`, `Decisoes` e o seu JSON, com ida e volta) e o **TLS** (`tls.py`: caminhos da CA, do certificado e da chave, contexto HTTPS do servidor, recusa de URL que não seja `https://`). |
-| **`flow_db/`** | Só a borda a usa (conexão sempre com TLS, `verify-full`): `Repo` (interface única), `Pg` (PostgreSQL; `leituras` é hypertable do TimescaleDB), `BancoFalso` (memória, para testes e `FLOW_DB_FAKE=1`), uma migração (`0001_base.sql`), CLI `python -m flow_db migrar|status`. |
+| **`flow_db/`** | Só a borda a usa (conexão sempre com TLS, `verify-full`): `Repo` (interface única), `Pg` (PostgreSQL; `leituras` é hypertable do TimescaleDB), `BancoFalso` (memória, para testes e `FLOW_DB_FAKE=1`), as migrações (`migrations/0001` a `0007`: tabelas, retenção, resumos contínuos por hora e por dia, compressão), CLI `python -m flow_db migrar|status|semente` (`semente`: dados sintéticos de demonstração, só a mão). Detalhes em `docs/banco.md`. |
 | `scripts/gerar_certificado.py` | Cria a CA do projeto (`ca.crt`, `ca.key`) e a CA de dispositivos (`ca-dispositivos.*`, nunca recriada pelo script) e emite os certificados da borda, da análise e do banco (e `--nome <x>` para outros; o `bridge` sai também com `clientAuth`) em `certs/` (fora do Git); copia o `ca.crt` para o app e gera `sketch/ca_flow.h`. Idempotente; reemite só o certificado da borda quando o IP de rede muda; `--forcar` reemite os certificados de serviço sem trocar a CA, `--forcar-ca` recria a CA, `--ip` acrescenta um endereço. Detalhes em `docs/operacao.md`. |
 | `simular_queda.py` | Utilitário (exige borda e análise rodando): faz login, pede o certificado de cliente e simula um wokwi que sofre impacto e fica imóvel. |
 | `tests/` | Suíte pytest (`unit/`, `integration/` e `banco/`); ver 14.1. |
@@ -90,7 +91,7 @@ Ainda sem implementação. Cada um é descrito pelo papel e pelo ponto em que se
 | --- | --- | --- |
 | Aviso ativo ao cuidador | Avisar o cuidador no momento do episódio (hoje ele consulta pelo app) | Serviço cliente da borda que lê o histórico do cuidador; receita em `docs/notificacao-cuidador.md`. |
 | Dispositivo de localização | Produtor dedicado, para sensor que o celular não cobre | Novo `source`; segue o contrato mínimo de qualquer produtor (6.1). |
-| Pulseira de sinais vitais | Frequência cardíaca e oximetria (dados mockados) | Idem. |
+| Pulseira de sinais vitais | Frequência cardíaca medida e oximetria. Hoje o ESP32 simulado manda um batimento **simulado** (e a temperatura do NTC) no `sinais.leitura` | Idem; o contrato `wokwi-sinais` já tem o campo `batimentoBpm`. |
 
 ---
 
@@ -282,7 +283,7 @@ Fora disso **não há schema de aplicação unificado**: cada produtor define se
 | Contrato | Origem | Rota | Conteúdo |
 | --- | --- | --- | --- |
 | Telemetria do app | App | `POST /dados` | `sensores`, `leitura_ambiente` (luz/CCT), `acelerometro` (`magnitude`, `magnitude_max_janela`, `amostras`, `janela_ms`) e `localizacao` (`latitude`, `longitude`, `precisao_m`, `instante_medicao`; seção 13.3). |
-| Telemetria do Wokwi | Firmware via bridge | `POST /dados` | `imobilidade.leitura` (com `value` e `valueMax`) e `imobilidade.decisao`. |
+| Telemetria do Wokwi | Firmware via bridge | `POST /dados` | `imobilidade.leitura` (com `value` e `valueMax`), `imobilidade.decisao` e, a cada 3 s, `sinais.leitura` (`temperaturaCorporalC`, obrigatória; `batimentoBpm`, simulado, e `luminosidadeLux`, opcionais; `docs/schemas.md`, seção 1.1). |
 | Retorno | App ou firmware | `POST /eventos` | `push.ack` (`ATIVADO`, `REJEITADO`) e `confirmacao.resposta` (`ESTOU_BEM`, `SEM_RESPOSTA`), com o `messageId` a que respondem. |
 | Push | Servidor | SSE | `queda.confirmacao_solicitada` (`timeoutMs`, `motivo`) e `queda.confirmacao_encerrada` (`resultado`). |
 | Push do servidor | Servidor → firmware (pelo bridge) | `GET /push/wokwi`, SSE, cada `data:` um envelope AES com a mensagem da seção 6 do `schemas.md` | O firmware abre o stream com o certificado de cliente, decifra, valida (`schemaVersion` 3, `userId`, `messageId`, tipo, `timeoutMs` inteiro, `resultado`) e atua. Não há mais linhas `CMD;...` nem login por iniciativa de ninguém além do firmware. |
@@ -307,8 +308,8 @@ Detalhe campo a campo em `docs/schemas.md`.
 | `/auth/login`, `/auth/refresh` | POST | pública | Autenticação (corpo cifrado). |
 | `/auth/certificado` | POST | `certificado:emitir` | Troca o CSR do dispositivo por um certificado de cliente (`docs/schemas.md`, seção 11). |
 | `/auth/ca` | POST | pública, com credencial no corpo cifrado | Entrega a CA do projeto (só o certificado público) para o app confiar no servidor. |
-| `/cuidador/<user_id>/estado`, `/cuidador/<user_id>/historico` | GET | `cuidador:ler` | Estado atual (última comunicação de cada dispositivo, episódio aberto, últimos alertas) e histórico de 90 dias (alertas, confirmações, episódios), cifrados; sem localização nem leituras brutas. |
-| `/cuidador/<user_id>/resumo?periodo=7d\|15d\|30d\|90d` | GET | `cuidador:ler` | Série de atividade, temperatura corporal e luz do período, já resumida pelo banco (resumos contínuos por hora e por dia), com os alertas por tipo em cada intervalo; cifrada, sem localização nem leituras brutas (`docs/schemas.md`, seção 12). A borda só completa os intervalos sem dado e escolhe a fonte da atividade. |
+| `/cuidador/<user_id>/estado`, `/cuidador/<user_id>/historico` | GET | `cuidador:ler` | Estado atual (última comunicação de cada dispositivo, episódio aberto, últimos alertas e os últimos sinais válidos do ESP32: temperatura corporal e batimento) e histórico de 90 dias (alertas, confirmações, episódios), cifrados; sem localização nem leituras brutas. |
+| `/cuidador/<user_id>/resumo?periodo=7d\|15d\|30d\|90d` | GET | `cuidador:ler` | Série de atividade, temperatura corporal, batimento e luz do período (a do celular e a do ESP32 em campos separados), já resumida pelo banco (resumos contínuos por hora e por dia), com os alertas por tipo em cada intervalo; cifrada, sem localização nem leituras brutas (`docs/schemas.md`, seção 12). A borda só completa os intervalos sem dado e escolhe a fonte da atividade. |
 | `/dados` | POST | `dados:enviar` | Ingestão de telemetria. |
 | `/eventos` | POST | `eventos:enviar` | Eventos de retorno; vão à análise pela mesma fila das leituras. |
 | `/push/app` | GET (SSE) | `push:receber`, fonte `app` | Canal servidor → app. |
@@ -359,6 +360,19 @@ Validação (`luminosidade >= 0`, `1000 <= cct <= 12000`, `event_time` ISO 8601)
 ### 8.3 Regra "imobilidade prolongada" (`analise/regra_imobilidade.py` + `sketch.ino`)
 
 Decisão compartilhada. No firmware: máquina `NORMAL → AGUARDANDO_CONFIRMACAO → ALERTA_CONFIRMADO` com histerese (`LIMIAR_BAIXO`/`LIMIAR_ALTO`), persistência (`T_PERSISTENCIA_MS`), janela de confirmação humana (`T_CONFIRMACAO_MS`, botão "Estou bem") e rearme manual. No servidor: validação em cascata (`eventType` → `state` → faixa de `value`), deduplicação por `sequence`, resumo de estado por `device_id` (gravado em `estado_dispositivo` só quando muda, exposto em `GET /estado/<device_id>`) e atuação só quando chega `ALERTA_IMOBILIDADE` sem alerta ativo no episódio, gravando o alerta em `alertas`. O servidor não confia cegamente no firmware: só rearma ao receber um estado que encerra o episódio.
+
+### 8.4 Regras dos sinais vitais e da luz do ESP32 (`analise/regra_sinais.py`, `sinais.leitura` do wokwi)
+
+Validação (contrato `wokwi-sinais`; faixas plausíveis: temperatura de 30,0 a 43,0 °C, batimento de 30 a 220 bpm, luz a partir de 0 lux), deduplicação por `sequence` com a mesma detecção de reinício do firmware da imobilidade (9.1) e, para cada condição, debounce próprio: **2 leituras seguidas** fora do limite para alertar (cerca de 6 s) e 2 normais para rearmar, sem repetição enquanto a condição dura. Um campo opcional ausente não conta nem a favor nem contra. Atuação: linha em `alertas`.
+
+| Alerta (`tipo` em `alertas`) | Condição |
+| --- | --- |
+| `temperatura_corporal_alta` | `temperaturaCorporalC` ≥ 37,8 °C |
+| `batimento_alto`, `batimento_baixo` | `batimentoBpm` > 120 ou < 50 bpm. O batimento é **simulado** pelo firmware: o alerta demonstra o caminho de ponta a ponta, não mede nada. |
+| `ambiente_escuro` | `luminosidadeLux` < 50 entre 8h e 18h |
+| `luz_acesa_de_madrugada` | `luminosidadeLux` > 50 entre 23h e 6h |
+
+A hora das regras de luz é a de chegada ao servidor (`instante_ingestao`), em UTC-3 fixo (Brasília). O ESP32 e o celular ficam em cômodos diferentes: a luz do ESP32 tem regras e resumo próprios e nunca se mistura com a do celular (8.2). Limiares e horários em `analise/const.py` (seção 5 e 5b); o detalhe de cada alerta está em `docs/schemas.md`, seção 1.1.
 
 ---
 
@@ -620,8 +634,9 @@ não suportado").
   o botão "Estou bem" e a contagem regressiva de `timeoutMs`; sem a tela, vira notificação com a ação "Estou bem". Envia
   `push.ack` ao apresentar e `confirmacao.resposta` ao tocar ou ao esgotar o tempo. Um atuador indisponível não impede os
   outros. **Testar alerta** aciona os avisos sem o servidor.
-- **Cuidador:** `CuidadorActivity` mostra, da pessoa escolhida, a última comunicação de cada dispositivo, o episódio em
-  aberto e o histórico, por polling a cada poucos segundos, só com a tela visível. Sem conexão, mantém o último dado e
+- **Cuidador:** `CuidadorActivity` mostra, da pessoa escolhida, os últimos sinais do ESP32 (temperatura corporal e
+  batimento, este marcado como simulado), a última comunicação de cada dispositivo, o episódio em aberto, o histórico e os
+  resumos do período em gráficos (atividade, temperatura, batimento, luz do celular e luz do ESP32), por polling a cada poucos segundos, só com a tela visível. Sem conexão, mantém o último dado e
   mostra há quanto tempo foi atualizado. Não liga sensores nem o serviço.
 - **Componentes de rede:** `AuthClient` (login, renovação, interceptor e authenticator do OkHttp; refresh recusado pelo
   banco fora mantém a sessão), `FlowHttp` (TLS com a CA do projeto e o certificado de cliente), `PushClient` (SSE com
@@ -634,6 +649,7 @@ não suportado").
 - **Protocolo no firmware** (arquivos em `sketch/`): `envelope.h` (AES-256-GCM, `FLOW_CHAVE_AES_B64` em `segredos.h`), `certificado.h` (chave EC P-256 e CSR gerados no dispositivo; a chave privada fica só em RAM), `sessao.h` (login, tokens, renovação 5 min antes de vencer, emissão do certificado, envio cifrado) e `push.h` (stream SSE lido sem bloquear o laço, decodificação de chunks, validação e deduplicação das mensagens, reconexão com `Last-Event-ID`). Boot, uma operação bloqueante por volta do `loop()`: login → chave e CSR → `POST /auth/certificado` → online. **Nada** vai às rotas protegidas antes de existir o certificado (falha fechada), e sem horário por NTP nada é enviado. Cada evento leva `user_id` (da sessão) e `source` (`wokwi`): o bridge não carimba mais nada. `401` numa chamada: renova uma vez e repete uma vez. Certificado recusado pela borda (`401 certificado_ausente`, `403 certificado_incompativel`): descarta o certificado e pede outro (CSR da mesma chave) **com o mesmo token**, sem renovar o token nem refazer o login; uma conexão derrubada no handshake só conta depois de 3 falhas seguidas. Os pedidos de certificado esperam 5 s, 10 s... até 60 s; `400 csr_invalido` não repete em laço. Falha de rede: o evento é descartado (sem fila), a rede fica em silêncio por 3 s e o login/emissão repete a cada 5 s, então o bridge pode subir depois do firmware.
 - **Push:** `queda.confirmacao_solicitada` liga o buzzer e `queda.confirmacao_encerrada` o desliga. Descartes com log curto (sem conteúdo): `schemaVersion` diferente de 3, `userId` de outra conta, forma inválida, `messageId` fora de `A-Z a-z 0-9 -` (1 a 39 caracteres), `timeoutMs` que não é inteiro, `resultado` inválido, tipo desconhecido, envelope ou JSON inválido, evento acima de 2 KB e pedido já vencido (`expiresAt`, só com o relógio válido). `messageId` repetido é ignorado sem log. Ao cair, o stream reabre em 1 s; falhas de abertura dobram a espera até 10 s. O evento `reautenticar` renova os tokens e reabre o stream na hora. Faixa do `timeoutMs`: quem a confere é o firmware (`push.ack REJEITADO`).
 - **Buzzer** (pino D13, `tone`/`noTone`): liga com timeout válido (`0 < t ≤ BUZZER_MAX_MS`), responde `push.ack`. Com o buzzer tocando, um pedido com o **mesmo** `messageId` é ignorado (não reinicia o tempo nem repete o `push.ack`); com `messageId` **diferente**, substitui o episódio em curso. O botão "Estou bem" o desliga e emite `confirmacao.resposta ESTOU_BEM`; o fim do tempo emite `SEM_RESPOSTA`.
+- **Sinais vitais e luz:** a cada 3 s, com sessão, lê o NTC (D35) e o LDR (D34) e envia `sinais.leitura` com a temperatura corporal, a luz em lux e um batimento **simulado** (40 a 130 bpm: perto de 72, com episódios raros de alto ou baixo). Sem temperatura válida (30 a 43 °C) não envia nada e avisa uma vez na Serial; nenhum valor vai para a Serial. Detalhes em `docs/wokwi.md`.
 - **Diagnóstico:** se não encontra o MPU6050, o firmware fica "parado" (sem ler nem decidir), mas a rede segue e, quando há sessão, emite `sistema.erro` (`MPU_NAO_ENCONTRADO`) a cada 10 s até `/dados`; o servidor o descarta e loga (6.2).
 - **Teto de segurança** `BUZZER_MAX_MS` (30 s): independente do servidor, impede que o buzzer fique ligado se o bridge ou o servidor falharem. É a única exceção a "o timeout vem só do servidor": `TIMEOUT_CONFIRMACAO_S` (em ms) precisa ser `≤ BUZZER_MAX_MS`, senão o firmware rejeita todo pedido (`push.ack REJEITADO`).
 - O botão "Estou bem" tem o mesmo significado na máquina de imobilidade do Marco 2 e no pedido do servidor: um clique vale para os dois. Em `AGUARDANDO_CONFIRMACAO` e em `ALERTA_CONFIRMADO` ele volta a máquina local para `NORMAL` (`CONFIRMADO_OK`); se a pessoa seguir parada, a contagem recomeça do zero (5 s para a suspeita, mais 8 s para o alerta). O "Rearme" continua existindo e encerra só o alerta local (`REARMADO_MANUAL`), por exemplo quando não houve episódio no servidor.
@@ -688,6 +704,7 @@ A telemetria é leitura de estado, não comando irreversível; por isso a resili
 | Tabelas em memória com chave vinda do cliente | Limitadas (`MAX_IDENTIFICADORES_LOGIN`, `MAX_ESTADOS_LEGADOS`, `MAX_REFERENCIAS_DEDUP`): ao estourar, saem as mais antigas, para o consumo de memória não crescer sem limite. |
 | Dispositivo silencioso *(abstrato)* | Política registrada (alerta de "sem comunicação"), ainda sem rotina que a dispare; os dados para calculá-la existem (`ultima_atualizacao` na tabela de estado). |
 | Entrada inválida ou repetida | Descartada e logada; resposta `200`. |
+| NTC fora da faixa corporal *(firmware)* | O firmware não envia `sinais.leitura` (a temperatura é obrigatória) e avisa uma vez na Serial (`sinais vitais suspensos`); a imobilidade e a queda seguem normais. |
 | MPU6050 não encontrado *(firmware)* | O firmware emite `sistema.erro` (`MPU_NAO_ENCONTRADO`); o servidor o descarta e loga, sem alerta ao cuidador. |
 
 ---

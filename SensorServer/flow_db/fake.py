@@ -48,12 +48,23 @@ def _atividade(l: dict):
     return None
 
 
+def _batimento(l: dict):
+    v = _bloco(l["payload"], "batimentoBpm") if l["fonte"] == "wokwi" and l["tipo_evento"] == "sinais.leitura" else None
+    return v if v is not None and 30.0 <= v <= 220.0 else None
+
+
 def _luz(l: dict):
-    v = _bloco(l["payload"], "leitura_ambiente", "luminosidade") if l["fonte"] == "app" else None
+    """app: leitura_ambiente.luminosidade. wokwi: luminosidadeLux do sinais.leitura. Uma linha por fonte: nunca se misturam."""
+    if l["fonte"] == "app":
+        v = _bloco(l["payload"], "leitura_ambiente", "luminosidade")
+    elif l["fonte"] == "wokwi" and l["tipo_evento"] == "sinais.leitura":
+        v = _bloco(l["payload"], "luminosidadeLux")
+    else:
+        v = None
     return v if v is not None and v >= 0.0 else None
 
 
-_METRICAS = {"temperatura_corporal": _temperatura_corporal, "atividade": _atividade, "luz": _luz}
+_METRICAS = {"temperatura_corporal": _temperatura_corporal, "batimento": _batimento, "atividade": _atividade, "luz": _luz}
 
 
 def _agora() -> datetime:
@@ -235,6 +246,16 @@ class BancoFalso(Repo):
                  **{nome: {"contagem": len(v), "min": min(v), "media": sum(v) / len(v), "max": max(v)} if v else None
                     for nome, v in metricas.items()}}
                 for (instante, fonte), metricas in sorted(grupos.items())]
+
+    def ultimos_sinais(self, user_id, desde):
+        candidatas = sorted(self._selecionar("leituras", lambda l: l["user_id"] == user_id and l["instante_ingestao"] >= desde
+                                             and l["tipo_evento"] == "sinais.leitura"),
+                            key=lambda l: (l["instante_ingestao"], l["id"]), reverse=True)
+        for l in candidatas:
+            temperatura, batimento = _temperatura_corporal(l), _batimento(l)
+            if temperatura is not None or batimento is not None:
+                return {"instante": l["instante_ingestao"], "temperatura_corporal": temperatura, "batimento": batimento}
+        return None
 
     def contar_alertas(self, user_id, inicio, fim, bucket_segundos):
         contagem: dict[tuple, int] = {}
