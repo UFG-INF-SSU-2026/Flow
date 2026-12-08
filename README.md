@@ -76,7 +76,6 @@ Módulos cobertos e verificações manuais: [`docs/testes.md`](docs/testes.md). 
 | [`docs/testes.md`](docs/testes.md) | Como rodar os testes, o que cobrem e o roteiro das verificações manuais |
 | [`docs/entregas.md`](docs/entregas.md) | Índice das entregas da disciplina e registro de atendimento ao feedback |
 | [`docs/analise-inicial.md`](docs/analise-inicial.md) | Análise inicial do problema (início da disciplina) |
-| [`docs/notificacao-cuidador.md`](docs/notificacao-cuidador.md) | Como seria o aviso ativo ao cuidador (não implementado) |
 
 ## Entregas
 

@@ -89,7 +89,7 @@ Ainda sem implementação. Cada um é descrito pelo papel e pelo ponto em que se
 
 | Elemento *(abstrato)* | Papel previsto | Ponto de encaixe |
 | --- | --- | --- |
-| Aviso ativo ao cuidador | Avisar o cuidador no momento do episódio (hoje ele consulta pelo app) | Serviço cliente da borda que lê o histórico do cuidador; receita em `docs/notificacao-cuidador.md`. |
+| Aviso ativo ao cuidador | Avisar o cuidador no momento do episódio (hoje ele consulta pelo app) | Serviço cliente da borda que lê o histórico do cuidador; desenho em 15.2. |
 | Dispositivo de localização | Produtor dedicado, para sensor que o celular não cobre | Novo `source`; segue o contrato mínimo de qualquer produtor (6.1). |
 | Pulseira de sinais vitais | Frequência cardíaca medida e oximetria. Hoje o ESP32 simulado manda um batimento **simulado** (e a temperatura do NTC) no `sinais.leitura` | Idem; o contrato `wokwi-sinais` já tem o campo `batimentoBpm`. |
 
@@ -802,7 +802,7 @@ Comandos, módulos cobertos, resultados, relação com os requisitos e o roteiro
 
 Itens abstratos que **não** são elementos novos do sistema (esses estão em 2.3), e sim decisões ou rotinas em aberto sobre o que já existe:
 
-- **Aviso ativo ao cuidador:** hoje o cuidador consulta; avisá-lo no momento do episódio é um serviço à parte (2.3).
+- **Aviso ativo ao cuidador:** hoje o cuidador consulta; avisá-lo no momento do episódio é um serviço à parte (2.3 e 15.2).
 - **Destino da confirmação:** definir o que fazer com a resposta do idoso (escalar ao cuidador, silenciar regras). Hoje o servidor só armazena.
 - **Dispositivo silencioso:** rotina que dispare o alerta de "sem comunicação"; os dados para calculá-la já existem.
 - **Segurança de transporte:** chave AES por dispositivo, e rotação automática e revogação dos certificados (13.2).
@@ -810,7 +810,35 @@ Itens abstratos que **não** são elementos novos do sistema (esses estão em 2.
 
 ### 15.1 Pendências registradas
 
-- **Serviço de notificação aos cuidadores:** seria um terceiro serviço, **cliente da borda** (conta com papel `cuidador`, HTTPS, token e certificado), nunca do banco nem da análise; leria a rota de histórico do cuidador, que já existe. Receita em `docs/notificacao-cuidador.md`; o serviço não existe.
+- **Serviço de notificação aos cuidadores:** seria um terceiro serviço, **cliente da borda** (conta com papel `cuidador`, HTTPS, token e certificado), nunca do banco nem da análise; leria a rota de histórico do cuidador, que já existe. Desenho em 15.2; o serviço não existe.
 - **Chave AES por dispositivo:** hoje fixa e compartilhada (13.2).
 - **Auditoria de negações em banco:** hoje a negação vai só para o log; guardar em tabela fica para quando for necessária.
 - **Fila de espera durável:** as filas de leituras e de itens à espera da análise são em memória; se a borda cair com a fila cheia, o que não foi gravado se perde (a análise se refaz do banco).
+
+### 15.2 Aviso ativo ao cuidador (desenho, não implementado)
+
+Hoje o cuidador **consulta** o estado, o histórico e os resumos pelo app (`GET /cuidador/<user_id>/...`). Avisá-lo **no
+momento** de um alerta ou de um episódio sem resposta (push, e-mail, SMS) não faz parte do sistema. Um terceiro serviço o
+faria **sem mudar a borda nem a análise**:
+
+```mermaid
+flowchart LR
+    N[Notificador] -->|HTTPS, token e certificado, papel cuidador| B[Borda]
+    B -->|SQL, flow_borda| BD[(Banco)]
+    N -->|canal externo: e-mail, SMS, FCM| C[Cuidador]
+```
+
+- **Cliente da borda**, como o app e o bridge: não lê o banco e não fala com a análise. Usa HTTPS com a CA do projeto, o
+  envelope AES-GCM, token e certificado de cliente (seções 4 e 5), com as credenciais da própria conta.
+- **Conta de cuidador** com os `user_ids` das pessoas acompanhadas (`python -m borda.auth criar-conta --id notificador1
+  --papel cuidador --user-id 1 --fontes app`). Faz login, pede o certificado e renova o token como o app.
+- **A rota de leitura já existe:** `GET /cuidador/<user_id>/historico` devolve alertas, confirmações e episódios dos
+  últimos 90 dias, só das pessoas do token.
+- **O laço:** consulta a rota a cada poucos segundos, guarda no próprio disco o instante do último item entregue (o
+  cursor) e envia pelo canal externo. Se cair, retoma do cursor; falha do canal externo não avança o cursor; nenhum item
+  é enviado duas vezes.
+- **O que notifica:** todo alerta (cada um já traz uma `mensagem` curta) e o episódio encerrado como `EXPIRADO` (sem
+  resposta). O `CONFIRMADO` normalmente não gera aviso. A mensagem não repete dados pessoais além do necessário, e a
+  localização não sai das rotas do cuidador.
+- **Cuidador não é o idoso:** a conta de cuidador nunca recebe o pedido de confirmação (`/push/*` é só de `idoso` e
+  `dispositivo`).
