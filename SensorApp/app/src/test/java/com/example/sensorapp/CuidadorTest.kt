@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.TimeZone
 
-/** Leitura das respostas do cuidador, texto do estado e do historico, idade ("ha X") e leitor de datas ISO 8601. */
+/** Leitura das respostas do cuidador, painel do estado, texto do historico, idade ("ha X") e leitor de datas ISO 8601. */
 class CuidadorTest {
 
     private val utc = TimeZone.getTimeZone("UTC")
@@ -29,27 +29,39 @@ class CuidadorTest {
         assertEquals("queda", e.episodioAberto!!.tipo)
         assertNull(e.episodioAberto!!.encerradoEm)
         assertEquals(1, e.alertas.size)
-        val linhas = linhasDoEstado(e, 0, utc)
-        assertTrue(linhas.any { it.startsWith("Episódio aberto: Queda, aguardando confirmação") })
-        assertTrue(linhas.contains("24/11 19:20  Alerta: luz inadequada"))
+        val painel = painelDoEstado(e, 0, utc)
+        assertTrue(painel.episodio.aberto)
+        assertEquals("Queda: aguardando confirmação", painel.episodio.titulo)
+        assertTrue(painel.episodio.detalhe.startsWith("Desde 19:30."))
+        assertEquals(listOf(LinhaDoAlerta("Luz inadequada", "Hoje 19:20", "Informativo", Prioridade.INFORMATIVO)), painel.alertas)
     }
 
     private fun comSinais(sinais: String) = estadoJson().replace("\"episodioAberto\":", "\"ultimosSinais\":$sinais,\"episodioAberto\":")
 
     @Test
-    fun ultimosSinaisViramAPrimeiraLinhaComAIdade() {
+    fun ultimosSinaisViramOBlocoDeSinaisComAIdade() {
         val e = lerEstado(comSinais("""{"instante":"2026-11-24T19:39:52+00:00","temperaturaCorporalC":36.6,"batimentoBpm":72}"""))!!
         assertEquals(UltimosSinais(lerIso8601("2026-11-24T19:39:52+00:00")!!, 36.6, 72), e.ultimosSinais)
         // geradoEm 19:40:00.123 - 19:39:52 = ~8 s, mais o tempo desde a chegada (0)
-        assertEquals("Sinais (há 8 s): temperatura corporal 36,6 °C · batimento 72 bpm (simulado)", linhasDoEstado(e, 0, utc)[0])
+        assertEquals(BlocoDosSinais("36,6 °C", "72 bpm", "Medido há 8 s", true), painelDoEstado(e, 0, utc).sinais)
     }
 
     @Test
     fun ultimosSinaisSoComTemperaturaOuSoComBatimento() {
         val soTemp = lerEstado(comSinais("""{"instante":"2026-11-24T19:39:00+00:00","temperaturaCorporalC":37.9,"batimentoBpm":null}"""))!!
-        assertEquals("Sinais (há 1 min): temperatura corporal 37,9 °C", linhasDoEstado(soTemp, 0, utc)[0])
+        assertEquals(BlocoDosSinais("37,9 °C", null, "Medido há 1 min", true), painelDoEstado(soTemp, 0, utc).sinais)
         val soBpm = lerEstado(comSinais("""{"instante":"2026-11-24T19:39:00+00:00","temperaturaCorporalC":null,"batimentoBpm":125}"""))!!
-        assertEquals("Sinais (há 1 min): batimento 125 bpm (simulado)", linhasDoEstado(soBpm, 0, utc)[0])
+        assertEquals(BlocoDosSinais(null, "125 bpm", "Medido há 1 min", true), painelDoEstado(soBpm, 0, utc).sinais)
+    }
+
+    @Test
+    fun sinaisVelhosAvisamQueNaoHaLeituraRecente() {
+        val e = lerEstado(comSinais("""{"instante":"2026-11-24T19:39:00+00:00","temperaturaCorporalC":36.5,"batimentoBpm":73}"""))!!
+        // 60 s na resposta + 59 s na tela: ainda recente; + 60 s: passou de 2 min
+        assertTrue(painelDoEstado(e, 59_000, utc).sinais!!.recente)
+        val velho = painelDoEstado(e, 120_000, utc).sinais!!
+        assertEquals(false, velho.recente)
+        assertEquals("Sem leitura recente: a última foi há 3 min", velho.medicao)
     }
 
     @Test
@@ -60,7 +72,7 @@ class CuidadorTest {
             val e = lerEstado(comSinais(sinais))
             assertNotNull(sinais, e)
             assertNull(sinais, e!!.ultimosSinais)
-            assertTrue(linhasDoEstado(e, 0, utc).none { it.startsWith("Sinais") })
+            assertNull(sinais, painelDoEstado(e, 0, utc).sinais)
         }
         assertNull(lerEstado(estadoJson())!!.ultimosSinais)                        // servidor antigo: campo ausente
     }
@@ -69,7 +81,25 @@ class CuidadorTest {
     fun estadoComEpisodioAbertoNulo() {
         val e = lerEstado(estadoJson("null"))!!
         assertNull(e.episodioAberto)
-        assertTrue(linhasDoEstado(e, 0, utc).contains("Nenhum episódio aberto."))
+        val faixa = painelDoEstado(e, 0, utc).episodio
+        assertEquals(false, faixa.aberto)
+        assertEquals("Nenhum episódio em aberto", faixa.titulo)
+    }
+
+    @Test
+    fun dispositivosTemNomeLegivelEAlertasMostramODiaEASeveridade() {
+        val e = lerEstado(estadoJson().replace(
+            "\"comunicacoes\":[{\"deviceId\":\"d1\",\"fonte\":\"app\",\"instante\":\"2026-11-24T19:39:20+00:00\"}]",
+            "\"comunicacoes\":[{\"deviceId\":\"esp\",\"fonte\":\"wokwi\",\"instante\":\"2026-11-24T19:10:00+00:00\"}," +
+                "{\"deviceId\":\"cel\",\"fonte\":\"app\",\"instante\":null}]"
+        ).replace(
+            "{\"instante\":\"2026-11-24T19:20:00+00:00\",\"deviceId\":\"d1\",\"tipo\":\"alerta_luz_inadequada\"",
+            "{\"instante\":\"2026-11-23T16:57:00+00:00\",\"deviceId\":\"esp\",\"tipo\":\"batimento_baixo\""
+        ))!!
+        val painel = painelDoEstado(e, 0, utc)
+        assertEquals(LinhaDoDispositivo("Dispositivo da casa (ESP32)", "esp", "Há 30 min", false), painel.dispositivos[0])
+        assertEquals(LinhaDoDispositivo("Celular", "cel", "Sem data", false), painel.dispositivos[1])
+        assertEquals(LinhaDoAlerta("Batimento baixo", "Ontem 16:57", "Atenção", Prioridade.ATENCAO), painel.alertas[0])
     }
 
     @Test
@@ -140,7 +170,7 @@ class CuidadorTest {
     @Test
     fun ultimaComunicacaoUsaGeradoEmMenosInstanteMaisOTempoDecorrido() {
         val e = lerEstado(estadoJson())!! // geradoEm 19:40:00, instante 19:39:20 -> 40 s
-        assertTrue(linhasDoEstado(e, 0, utc).contains("d1 (app): última comunicação há 40 s"))
-        assertTrue(linhasDoEstado(e, 140_000, utc).contains("d1 (app): última comunicação há 3 min"))
+        assertEquals(LinhaDoDispositivo("Celular", "d1", "Há 40 s", true), painelDoEstado(e, 0, utc).dispositivos[0])
+        assertEquals(LinhaDoDispositivo("Celular", "d1", "Há 3 min", false), painelDoEstado(e, 140_000, utc).dispositivos[0])
     }
 }

@@ -12,6 +12,9 @@
 
     <color name="cartao_borda">#D6D6D6</color>
 
+    <!-- Painel do estado: ponto de dispositivo no ar (o fora do ar usa grafico_eixo) -->
+    <color name="estado_no_ar">#2E7D32</color>
+
     <!-- Graficos do cuidador -->
     <color name="grafico_linha">#5B4BC4</color>
     <color name="grafico_barra">#D9822B</color>

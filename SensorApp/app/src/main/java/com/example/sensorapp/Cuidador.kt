@@ -86,34 +86,93 @@ fun lerHistorico(json: String): Historico? {
     return Historico(userId, geradoEm, alertas, confirmacoes, episodios)
 }
 
+// ---------------------------------------------------------------- painel do estado
+
 /**
- * Linhas de texto do estado. [decorridoMs] e o tempo local desde a chegada da resposta: a idade da ultima comunicacao e
- * (geradoEm - instante), os dois do servidor, mais esse tempo; o relogio do celular nao entra.
+ * Sem noticia ha mais que isso, o dispositivo (ou a leitura dos sinais) deixa de contar como "no ar". O ESP32 manda os
+ * sinais a cada 3 s e o celular envia a cada 1 s: 2 min da folga para a rede oscilar sem acender o aviso.
  */
-fun linhasDoEstado(estado: Estado, decorridoMs: Long, fuso: TimeZone = TimeZone.getDefault()): List<String> {
-    val linhas = mutableListOf<String>()
-    estado.ultimosSinais?.let { linhas.add(linhaDosSinais(it, estado.geradoEm - it.instante + decorridoMs)) }
-    if (estado.comunicacoes.isEmpty()) {
-        linhas.add("Sem comunicação registrada.")
-    }
-    for (c in estado.comunicacoes) {
-        val quando = c.instante?.let { "última comunicação " + ha(estado.geradoEm - it + decorridoMs) } ?: "sem data da última comunicação"
-        linhas.add("${c.deviceId} (${c.fonte}): $quando")
-    }
-    val aberto = estado.episodioAberto
-    if (aberto == null) {
-        linhas.add("Nenhum episódio aberto.")
+const val LIMITE_NO_AR_MS = 2 * 60_000L
+
+/** Faixa do topo: ha episodio esperando resposta (queda ou imobilidade) ou nao. */
+data class BlocoDoEpisodio(val aberto: Boolean, val titulo: String, val detalhe: String)
+
+/** Ultimos sinais do ESP32 ja formatados. Valor que faltou vem null. [recente] e false se a leitura passou de [LIMITE_NO_AR_MS]. */
+data class BlocoDosSinais(val temperatura: String?, val batimento: String?, val medicao: String, val recente: Boolean)
+
+data class LinhaDoDispositivo(val nome: String, val deviceId: String, val quando: String, val noAr: Boolean)
+
+data class LinhaDoAlerta(val titulo: String, val quando: String, val selo: String, val prioridade: Prioridade)
+
+/** A secao "Estado" da tela do cuidador, pronta para desenhar: a Activity so monta as views. */
+data class PainelDoEstado(
+    val episodio: BlocoDoEpisodio,
+    /** null: nenhuma leitura de sinais recebida (o campo e opcional no estado). */
+    val sinais: BlocoDosSinais?,
+    val dispositivos: List<LinhaDoDispositivo>,
+    val alertas: List<LinhaDoAlerta>
+)
+
+/**
+ * Monta o painel do estado. [decorridoMs] e o tempo local desde a chegada da resposta: cada idade e (geradoEm - instante),
+ * os dois do servidor, mais esse tempo; o relogio do celular nao entra.
+ */
+fun painelDoEstado(estado: Estado, decorridoMs: Long, fuso: TimeZone = TimeZone.getDefault()): PainelDoEstado {
+    val agoraServidor = estado.geradoEm + decorridoMs
+    return PainelDoEstado(
+        episodio = blocoDoEpisodio(estado.episodioAberto, fuso),
+        sinais = estado.ultimosSinais?.let { blocoDosSinais(it, agoraServidor - it.instante) },
+        dispositivos = estado.comunicacoes.map { linhaDoDispositivo(it, agoraServidor) },
+        alertas = estado.alertas.map { linhaDoAlerta(it, agoraServidor, fuso) }
+    )
+}
+
+private fun blocoDoEpisodio(e: EpisodioCuidador?, fuso: TimeZone): BlocoDoEpisodio =
+    if (e == null) {
+        BlocoDoEpisodio(false, "Nenhum episódio em aberto", "Nenhuma suspeita de queda ou de imobilidade esperando resposta.")
     } else {
-        val desde = aberto.abertoEm?.let { ", desde " + dataHora(it, fuso) } ?: ""
-        linhas.add("Episódio aberto: ${rotulo(aberto.tipo)}, ${estadoLegivel(aberto.estado)}$desde")
+        BlocoDoEpisodio(
+            true,
+            "${rotulo(e.tipo)}: ${estadoLegivel(e.estado)}",
+            e.abertoEm?.let { "Desde " + hora(it, fuso) + ". O pedido de confirmação está nos dispositivos da pessoa." }
+                ?: "O pedido de confirmação está nos dispositivos da pessoa."
+        )
     }
-    if (estado.alertas.isEmpty()) {
-        linhas.add("Nenhum alerta recente.")
-    } else {
-        linhas.add("Últimos alertas:")
-        for (a in estado.alertas) linhas.add(comData(a.instante, descricao(a), fuso))
-    }
-    return linhas
+
+/** "36,5 °C", "73 bpm" e "Medido há 8 s"; leitura velha: "Sem leitura recente: a última foi há 6 min". */
+fun blocoDosSinais(s: UltimosSinais, idadeMs: Long): BlocoDosSinais {
+    val recente = idadeMs < LIMITE_NO_AR_MS
+    return BlocoDosSinais(
+        temperatura = s.temperaturaC?.let { String.format(Locale.forLanguageTag("pt-BR"), "%.1f", it) + " °C" },
+        batimento = s.batimentoBpm?.let { "$it bpm" },
+        medicao = if (recente) "Medido " + ha(idadeMs) else "Sem leitura recente: a última foi " + ha(idadeMs),
+        recente = recente
+    )
+}
+
+private fun linhaDoDispositivo(c: Comunicacao, agoraServidor: Long): LinhaDoDispositivo {
+    val idade = c.instante?.let { agoraServidor - it }
+    return LinhaDoDispositivo(
+        nome = when (c.fonte) {
+            "wokwi" -> "Dispositivo da casa (ESP32)"
+            FONTE_CELULAR -> "Celular"
+            else -> rotulo(c.fonte)
+        },
+        deviceId = c.deviceId,
+        quando = idade?.let { ha(it).replaceFirstChar { ch -> ch.titlecase(Locale.ROOT) } } ?: "Sem data",
+        noAr = idade != null && idade < LIMITE_NO_AR_MS
+    )
+}
+
+/** Mesmo titulo e mesma prioridade do cartao do historico; quando: "Hoje 16:57", "Ontem 16:09" ou "05/12 23:02". */
+private fun linhaDoAlerta(a: AlertaCuidador, agoraServidor: Long, fuso: TimeZone): LinhaDoAlerta {
+    val luz = tipoDeAlerta(a.tipo) in TIPOS_DE_ALERTA_DE_LUZ
+    return LinhaDoAlerta(
+        titulo = rotulo(tipoDeAlerta(a.tipo)),
+        quando = a.instante?.let { rotuloDoDia(it, agoraServidor, fuso) + " " + hora(it, fuso) } ?: "",
+        selo = if (luz) "Informativo" else "Atenção",
+        prioridade = if (luz) Prioridade.INFORMATIVO else Prioridade.ATENCAO
+    )
 }
 
 /**
@@ -127,14 +186,6 @@ fun linhasDoHistorico(historico: Historico, fuso: TimeZone = TimeZone.getDefault
     for (e in historico.episodios) itens.add(e.abertoEm to descricao(e))
     // sortedByDescending e estavel; null conta como o mais antigo.
     return itens.sortedByDescending { it.first ?: Long.MIN_VALUE }.map { comData(it.first, it.second, fuso) }
-}
-
-/** "Sinais (há 8 s): temperatura corporal 36,6 °C · batimento 72 bpm (simulado)"; o que faltar sai da linha. */
-fun linhaDosSinais(s: UltimosSinais, idadeMs: Long): String {
-    val partes = mutableListOf<String>()
-    s.temperaturaC?.let { partes.add("temperatura corporal " + String.format(Locale.forLanguageTag("pt-BR"), "%.1f", it) + " °C") }
-    s.batimentoBpm?.let { partes.add("batimento $it bpm (simulado)") }
-    return "Sinais (${ha(idadeMs)}): " + partes.joinToString(" · ")
 }
 
 /** Idade em texto curto: "agora", "há 40 s", "há 3 min", "há 2 h", "há 5 dias". Valor negativo conta como zero. */
@@ -177,6 +228,12 @@ private fun semSublinhado(texto: String) = texto.replace('_', ' ').replace('.', 
 
 private fun comData(instante: Long?, texto: String, fuso: TimeZone) =
     if (instante == null) texto else dataHora(instante, fuso) + "  " + texto
+
+private fun hora(millis: Long, fuso: TimeZone): String {
+    val formato = SimpleDateFormat("HH:mm", Locale.US)
+    formato.timeZone = fuso
+    return formato.format(java.util.Date(millis))
+}
 
 private fun dataHora(millis: Long, fuso: TimeZone): String {
     val formato = SimpleDateFormat("dd/MM HH:mm", Locale.US)

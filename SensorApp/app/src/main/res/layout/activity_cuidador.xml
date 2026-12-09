@@ -39,12 +39,14 @@
                 android:textSize="18sp"
                 android:textStyle="bold" />
 
-            <TextView
-                android:id="@+id/tvEstado"
+            <!-- Painel do estado: situacao, sinais, dispositivos e ultimos alertas (montado pela Activity) -->
+            <LinearLayout
+                android:id="@+id/llEstado"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:textSize="15sp"
-                android:layout_marginBottom="16dp" />
+                android:layout_marginTop="8dp"
+                android:layout_marginBottom="20dp"
+                android:orientation="vertical" />
 
             <TextView
                 android:layout_width="match_parent"
